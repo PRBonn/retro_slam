@@ -381,9 +381,9 @@ void MappingNode::GlobalMapServiceServer(
     std::shared_ptr<example_interfaces::srv::Trigger::Response> response) {
     RCLCPP_INFO(get_logger(), "Global map saver service called.");
     (void)request;
-    DumpGlobalMapToDisk();
+    DumpMetadata();
     response->success = true;
-    response->message = "Generating global map and saving to disk.";
+    response->message = "Generating global map and saving metadata to disk.";
 }
 
 void MappingNode::DumpMetadata() {
@@ -397,7 +397,8 @@ void MappingNode::DumpMetadata() {
 void MappingNode::ExitServiceServer(
     const std::shared_ptr<example_interfaces::srv::Trigger::Request> request,
     std::shared_ptr<example_interfaces::srv::Trigger::Response> response) {
-    RCLCPP_INFO(get_logger(), "Exiting mapping node. Finalizing and saving global map to disk.");
+    RCLCPP_INFO(get_logger(),
+                "Exiting mapping node. Finalizing and saving global map and metadata to disk.");
     (void)request;
     FinalizeAndQueueRemainingLocalMapData();
     {
@@ -407,7 +408,7 @@ void MappingNode::ExitServiceServer(
     }
     DumpMetadata();
     response->success = true;
-    response->message = "Generating global map and saving to disk.";
+    response->message = "Generating global map and saving metadata to disk.";
 }
 }  // namespace retro_slam_ros
 
