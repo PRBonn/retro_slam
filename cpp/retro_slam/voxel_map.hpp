@@ -74,6 +74,8 @@ struct VoxelMap {
                                                   const double radius) const;
     std::tuple<Vector3dVector, Vector3dVector> PerVoxelMeanAndNormal();
 
+    void SaveAsPLY(const std::string &filename) const;
+
     size_t num_points_ = 0;
     double voxel_size_;
     double map_resolution_sq_;

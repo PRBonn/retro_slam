@@ -19,6 +19,8 @@
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
+from abc import ABC
+
 import numpy as np
 
 try:
@@ -59,7 +61,18 @@ def height_colors(points: np.ndarray, color_map: np.ndarray = VIRIDIS) -> np.nda
     ).astype(np.uint8)
 
 
-class Viz:
+class StubViz(ABC):
+    def __init__(self):
+        pass
+
+    def log_slam_state(
+        self,
+        *kwargs,
+    ):
+        pass
+
+
+class Viz(StubViz):
     def __init__(self):
         rerun.init("retro_slam")
         rerun.spawn(memory_limit="2GB")

@@ -23,6 +23,7 @@
 
 #include <Eigen/Core>
 #include <Eigen/Geometry>
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <numeric>
@@ -34,6 +35,7 @@
 
 #include "RetroSlamConfig.h"
 #include "submap_graph.hpp"
+#include "voxel_map.hpp"
 
 namespace {
 std::vector<Eigen::Isometry3d> ComputeLocalmapTrajectory(
@@ -346,5 +348,50 @@ void RetroSLAM::Exit() {
         ComputeClosures(pointcloud, voxel_means, voxel_normals);
     }
     submap_graph_.EraseCurrentSubmap();
+}
+
+void RetroSLAM::DumpMetadata(const std::string &results_dir) const {
+    closer_.DumpMetadata(results_dir);
+    optimizer_.WriteGraph(results_dir + "/pose_graph.g2o");
+
+    retro_slam::VoxelMap global_map(config_.local_mapper.submap_voxel_size);
+    const auto &submaps = this->Submaps();
+    for (auto it = submaps.cbegin(); it != submaps.cend() - 1; ++it) {
+        const auto &submap = *it;
+        global_map.IntegrateFrame(submap.pcd_, submap.keypose_);
+    }
+    global_map.SaveAsPLY(results_dir + "/global_map.ply");
+
+    std::ofstream closures_file(results_dir + "/loop_closures.txt");
+    if (!closures_file.is_open()) {
+        throw std::runtime_error("Failed to open file for writing loop closure indices");
+    }
+    for (const auto &closure : this->loop_closures_) {
+        closures_file << closure.ref_scan_id << "," << closure.query_scan_id << "\n";
+    }
+    closures_file.close();
+
+    auto save_poses_kitti_format = [&](const std::string &file_path,
+                                       const std::vector<Eigen::Isometry3d> &poses) {
+        std::ofstream poses_file(file_path);
+        if (!poses_file.is_open()) {
+            throw std::runtime_error("Failed to open file for writing poses in KITTI format");
+        }
+        for (const auto &pose : poses) {
+            const auto translation = pose.translation();
+            const auto rotation = pose.rotation();
+            poses_file << std::fixed << std::setprecision(6) << rotation(0, 0) << " "
+                       << rotation(0, 1) << " " << rotation(0, 2) << " " << translation(0) << " "
+                       << rotation(1, 0) << " " << rotation(1, 1) << " " << rotation(1, 2) << " "
+                       << translation(1) << " " << rotation(2, 0) << " " << rotation(2, 1) << " "
+                       << rotation(2, 2) << " " << translation(2) << "\n";
+            poses_file.close();
+        }
+    };
+
+    save_poses_kitti_format(results_dir + "/poses_kitti.txt", this->Poses());
+    save_poses_kitti_format(results_dir + "/submap_keyposes_kitti.txt", this->SubmapKeyposes());
+    save_poses_kitti_format(results_dir + "/local_map_keyposes_kitti.txt",
+                            this->LocalMapKeyposes());
 }
 }  // namespace retro_slam

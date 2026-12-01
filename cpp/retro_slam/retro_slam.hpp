@@ -94,11 +94,21 @@ public:
     bool ComputeClosures(const std::vector<Eigen::Vector3d> &query_points,
                          const std::vector<Eigen::Vector3d> &voxel_means,
                          const std::vector<Eigen::Vector3d> &voxel_normals);
-    void WritePoseGraph(const std::string &filename) const { optimizer_.WriteGraph(filename); }
+    void DumpMetadata(const std::string &results_dir) const;
     void Exit();
 
     std::vector<Eigen::Isometry3d> Poses() const { return optimizer_.Estimates(); }
-    std::vector<Eigen::Isometry3d> Keyposes() const { return submap_graph_.Keyposes(); }
+    std::vector<Eigen::Isometry3d> SubmapKeyposes() const { return submap_graph_.Keyposes(); }
+    std::vector<Eigen::Isometry3d> LocalMapKeyposes() const {
+        const auto submap_keyposes = submap_graph_.Keyposes();
+        std::vector<Eigen::Isometry3d> local_map_keyposes;
+        local_map_keyposes.reserve(slam_state_.submaps_per_localmap.size());
+        for (const auto &submap_ids : slam_state_.submaps_per_localmap) {
+            local_map_keyposes.emplace_back(submap_keyposes[static_cast<size_t>(submap_ids[0])]);
+        }
+        return local_map_keyposes;
+    }
+
     Eigen::Isometry3d CurrentKeypose() const { return submap_graph_.CurrentKeypose(); }
     const std::vector<Submap> &Submaps() const { return submap_graph_.graph_; }
     const std::vector<Closures> &LoopClosures() const { return loop_closures_; }

@@ -42,13 +42,20 @@ class RetroSLAM:
     def exit(self):
         self.retro_slam._exit()
 
+    def dump_metadata(self, filename: str):
+        self.retro_slam._dump_metadata(filename)
+
     @property
     def poses(self) -> np.ndarray:
         return np.asarray(self.retro_slam._poses())
 
     @property
-    def keyposes(self) -> np.ndarray:
-        return np.asarray(self.retro_slam._keyposes())
+    def submap_keyposes(self) -> np.ndarray:
+        return np.asarray(self.retro_slam._submap_keyposes())
+
+    @property
+    def local_map_keyposes(self) -> np.ndarray:
+        return np.asarray(self.retro_slam._local_map_keyposes())
 
     @property
     def loop_closures(self):
@@ -59,7 +66,7 @@ class RetroSLAM:
         (
             global_trajectory,
             local_trajectory,
-            keyposes,
+            submap_keyposes,
             latest_scan,
             latest_pose,
             loop_closures,
@@ -67,7 +74,7 @@ class RetroSLAM:
         return {
             "global_trajectory": np.asarray(global_trajectory),
             "local_trajectory": np.asarray(local_trajectory),
-            "keyposes": np.asarray(keyposes),
+            "keyposes": np.asarray(submap_keyposes),
             "latest_scan": np.asarray(latest_scan),
             "latest_scan_pose": np.asarray(latest_pose),
             "loop_closures": loop_closures,

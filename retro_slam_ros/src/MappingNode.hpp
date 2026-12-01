@@ -103,7 +103,7 @@ private:
 
     void ExitServiceServer(const std::shared_ptr<example_interfaces::srv::Trigger::Request> request,
                            std::shared_ptr<example_interfaces::srv::Trigger::Response> response);
-    void DumpGlobalMapToDisk();
+    void DumpMetadata();
 
 private:
     std::string map_frame_;

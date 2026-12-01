@@ -34,7 +34,7 @@ from retro_slam.config import load_config, write_config
 from retro_slam.metrics import sequence_error
 from retro_slam.slam import RetroSLAM
 from retro_slam.tools.pipeline_results import PipelineResults
-from retro_slam.visualizers.visualizer import Viz
+from retro_slam.visualizers.visualizer import StubViz, Viz
 
 
 class SlamPipeline:
@@ -65,21 +65,17 @@ class SlamPipeline:
 
         self.retro_slam = RetroSLAM(self.slam_config)
 
-        self.viz = None
-        if visualize:
-            self.viz = Viz()
+        self.viz = Viz() if visualize else StubViz()
 
     def run(self):
         self._create_output_dir()
         self._run_pipeline()
         self._run_evaluation()
-        self._evaluate_closures()
-        self._write_result_poses()
+        self.retro_slam.dump_metadata(self.results_dir)
         self._write_gt_poses()
         self._write_cfg()
         self._write_log()
-        self._write_graph()
-        self._write_closures()
+        self._plot_trajectory()
         return self.results
 
     def _run_pipeline(self):
@@ -88,8 +84,7 @@ class SlamPipeline:
             start_time = time.perf_counter_ns()
             self.retro_slam.process_scan(scan, timestamps)
             self.times[scan_idx] = time.perf_counter_ns() - start_time
-            if self.viz:
-                self.viz.log_slam_state(self.retro_slam, scan=scan, time_ns=timestamps[-1])
+            self.viz.log_slam_state(self.retro_slam, scan=scan, time_ns=timestamps[-1])
         self.retro_slam.exit()
         self.poses = self.retro_slam.poses
 
@@ -106,34 +101,30 @@ class SlamPipeline:
             self.results.append(desc="Average Frequency", units="Hz", value=avg_fps, trunc=True)
             self.results.append(desc="Average Runtime", units="ms", value=avg_ms, trunc=True)
 
-    def _evaluate_closures(self):
         self.results.append(
             desc="Number of loop closures found",
             units="closures",
             value=len(self.retro_slam.loop_closures),
         )
 
-    def _write_closures(self):
+    def _plot_trajectory(self):
         import matplotlib.pyplot as plt
         import numpy as np
 
         poses = np.asarray(self.poses)
-        key_poses = self.retro_slam.keyposes
+        submap_keyposes = self.retro_slam.submap_keyposes
 
         fig, ax = plt.subplots()
         ax.scatter(poses[:, 0, 3], poses[:, 1, 3], s=0.1, color="black")
         for closure in self.retro_slam.loop_closures:
             i = closure.ref_scan_id
             j = closure.query_scan_id
-            p_i = key_poses[i]
-            p_j = key_poses[j]
+            p_i = submap_keyposes[i]
+            p_j = submap_keyposes[j]
             ax.plot([p_i[0, -1], p_j[0, -1]], [p_i[1, -1], p_j[1, -1]], color="red", linewidth=1)
 
         fig.savefig(os.path.join(self.results_dir, "trajectory.png"), dpi=300, bbox_inches="tight")
         plt.close(fig)
-
-    def _write_graph(self):
-        self.retro_slam.write_pose_graph(os.path.join(self.results_dir, "pose_graph.g2o"))
 
     @staticmethod
     def save_poses_kitti_format(filename: str, poses: np.ndarray):
@@ -171,16 +162,8 @@ class SlamPipeline:
         )
 
     def _save_poses(self, filename: str, poses, timestamps):
-        np.save(filename, poses)
         self.save_poses_kitti_format(filename, poses)
         self.save_poses_tum_format(filename, poses, timestamps)
-
-    def _write_result_poses(self):
-        self._save_poses(
-            filename=f"{self.results_dir}/{self.dataset_sequence}_poses",
-            poses=self._calibrate_poses(self.poses),
-            timestamps=self._get_frames_timestamps(),
-        )
 
     def _write_gt_poses(self):
         if not self.has_gt:

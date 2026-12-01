@@ -44,6 +44,8 @@ public:
                           const std::vector<Eigen::Vector3d> &voxel_means,
                           const std::vector<Eigen::Vector3d> &voxel_normals);
 
+    void DumpMetadata(const std::string &results_dir) const;
+
 private:
     int query_id_;
     LoopCloserConfig closer_config_;

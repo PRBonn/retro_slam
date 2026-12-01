@@ -27,6 +27,7 @@
 #include <Eigen/Geometry>
 #include <algorithm>
 #include <cmath>
+#include <fstream>
 #include <numeric>
 #include <tuple>
 #include <utility>
@@ -149,5 +150,23 @@ void VoxelMap::AddPoints(const Vector3dVector &points) {
             num_points_++;
         }
     }
+}
+
+void VoxelMap::SaveAsPLY(const std::string &filename) const {
+    const auto points = this->Pointcloud();
+    std::ofstream ply_file(filename, std::ios_base::out | std::ios::binary);
+    ply_file << "ply\n";
+    ply_file << "format binary_little_endian 1.0\n";
+    ply_file << "element vertex " << points.size() << "\n";
+    ply_file << "property double x\n";
+    ply_file << "property double y\n";
+    ply_file << "property double z\n";
+    ply_file << "end_header\n";
+
+    std::for_each(points.cbegin(), points.cend(), [&](const auto &point) {
+        ply_file.write(reinterpret_cast<const char *>(point.data()),
+                       sizeof(point[0]) * point.size());
+    });
+    ply_file.close();
 }
 }  // namespace retro_slam
