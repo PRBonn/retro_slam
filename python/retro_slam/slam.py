@@ -36,9 +36,6 @@ class RetroSLAM:
         )
         return scan_to_odom_pose
 
-    def write_pose_graph(self, filename: str):
-        self.retro_slam._write_pose_graph(filename)
-
     def exit(self):
         self.retro_slam._exit()
 

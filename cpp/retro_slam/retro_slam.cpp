@@ -23,12 +23,14 @@
 
 #include <Eigen/Core>
 #include <Eigen/Geometry>
-#include <algorithm>
 #include <cmath>
+#include <fstream>
+#include <iomanip>
 #include <limits>
 #include <numeric>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -355,10 +357,10 @@ void RetroSLAM::DumpMetadata(const std::string &results_dir) const {
     optimizer_.WriteGraph(results_dir + "/pose_graph.g2o");
 
     retro_slam::VoxelMap global_map(config_.local_mapper.submap_voxel_size);
-    const auto &submaps = this->Submaps();
-    for (auto it = submaps.cbegin(); it != submaps.cend() - 1; ++it) {
-        const auto &submap = *it;
-        global_map.IntegrateFrame(submap.pcd_, submap.keypose_);
+    for (const auto &submap : this->Submaps()) {
+        if (!submap.pcd_.empty()) {
+            global_map.IntegrateFrame(submap.pcd_, submap.keypose_);
+        }
     }
     global_map.SaveAsPLY(results_dir + "/global_map.ply");
 
@@ -385,8 +387,8 @@ void RetroSLAM::DumpMetadata(const std::string &results_dir) const {
                        << rotation(1, 0) << " " << rotation(1, 1) << " " << rotation(1, 2) << " "
                        << translation(1) << " " << rotation(2, 0) << " " << rotation(2, 1) << " "
                        << rotation(2, 2) << " " << translation(2) << "\n";
-            poses_file.close();
         }
+        poses_file.close();
     };
 
     save_poses_kitti_format(results_dir + "/poses_kitti.txt", this->Poses());

@@ -65,10 +65,7 @@ class StubViz(ABC):
     def __init__(self):
         pass
 
-    def log_slam_state(
-        self,
-        *kwargs,
-    ):
+    def log_slam_state(self, *args, **kwargs):
         pass
 
 
