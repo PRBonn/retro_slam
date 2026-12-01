@@ -71,10 +71,7 @@ class SlamPipeline:
         self._create_output_dir()
         self._run_pipeline()
         self._run_evaluation()
-        self.retro_slam.dump_metadata(self.results_dir)
-        self._write_gt_poses()
-        self._write_cfg()
-        self._write_log()
+        self._dump_metadata()
         self._plot_trajectory()
         return self.results
 
@@ -179,15 +176,13 @@ class SlamPipeline:
         total_time_s = np.sum(times_nozero) * 1e-9
         return float(times_nozero.shape[0] / total_time_s) if total_time_s > 0 else 0
 
-    def _write_log(self):
-        if not self.results.empty():
-            self.results.log_to_file(
-                f"{self.results_dir}/result_metrics.log",
-                f"Results for {self.dataset_name} Sequence {self.dataset_sequence}",
-            )
-
-    def _write_cfg(self):
+    def _dump_metadata(self):
         write_config(self.slam_config, os.path.join(self.results_dir, "config.yml"))
+        self.results.log_to_file(
+            f"{self.results_dir}/result_metrics.log", f"Results for {self.dataset_name}"
+        )
+        self._write_gt_poses()
+        self.retro_slam.dump_metadata(self.results_dir)
 
     @staticmethod
     def _get_results_dir(out_dir: str):
