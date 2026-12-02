@@ -56,7 +56,7 @@ void LoopCloser::DumpMetadata(const std::string &results_dir) const {
     detector_.SaveHbstDatabase(loop_closer_results_dir + "/hbst_database.bin");
 
     std::ofstream ground_alignments_file(loop_closer_results_dir + "/ground_alignments_kitti.txt");
-    for (int map_id = 0; map_id < query_id_; ++map_id) {
+    for (int map_id = 0; map_id <= query_id_; ++map_id) {
         const Eigen::Matrix<double, 3, 4> &ground_alignment =
             detector_.getGroundAlignmentFromId(map_id).block<3, 4>(0, 0);
         ground_alignments_file << ground_alignment.format(Eigen::IOFormat(Eigen::StreamPrecision,
