@@ -154,6 +154,7 @@ PYBIND11_MODULE(retro_slam_pybind, m) {
              "config"_a)
         .def("_process_scan", &RetroSLAM::ProcessScan, "scan_points"_a, "scan_timestamps"_a)
         .def("_exit", &RetroSLAM::Exit)
+        .def("_dump_metadata", &RetroSLAM::DumpMetadata, "results_dir"_a)
         .def("_poses",
              [](const RetroSLAM &slam) {
                  const auto poses = slam.Poses();
@@ -163,11 +164,20 @@ PYBIND11_MODULE(retro_slam_pybind, m) {
                  }
                  return result;
              })
-        .def("_keyposes",
+        .def("_submap_keyposes",
              [](const RetroSLAM &slam) {
-                 const auto keyposes = slam.Keyposes();
+                 const auto keyposes = slam.SubmapKeyposes();
                  py::list result;
                  for (const auto &keypose : keyposes) {
+                     result.append(py::cast(keypose.matrix()));
+                 }
+                 return result;
+             })
+        .def("_local_map_keyposes",
+             [](const RetroSLAM &slam) {
+                 const auto local_map_keyposes = slam.LocalMapKeyposes();
+                 py::list result;
+                 for (const auto &keypose : local_map_keyposes) {
                      result.append(py::cast(keypose.matrix()));
                  }
                  return result;
@@ -175,11 +185,22 @@ PYBIND11_MODULE(retro_slam_pybind, m) {
         .def("_visualization_state",
              [](const RetroSLAM &slam) {
                  const auto state = slam.LatestVisualizationState();
-                 return py::make_tuple(
-                     py::cast(state.global_trajectory), py::cast(state.local_trajectory),
-                     py::cast(state.keyposes), py::cast(state.latest_scan_points),
-                     py::cast(state.latest_scan_pose), py::cast(state.loop_closures));
+                 py::list global_trajectory;
+                 for (const auto &pose : state.global_trajectory) {
+                     global_trajectory.append(py::cast(pose.matrix()));
+                 }
+                 py::list local_trajectory;
+                 for (const auto &pose : state.local_trajectory) {
+                     local_trajectory.append(py::cast(pose.matrix()));
+                 }
+                 py::list keyposes;
+                 for (const auto &pose : state.keyposes) {
+                     keyposes.append(py::cast(pose.matrix()));
+                 }
+                 return py::make_tuple(global_trajectory, local_trajectory, keyposes,
+                                       py::cast(state.latest_scan_points),
+                                       py::cast(state.latest_scan_pose.matrix()),
+                                       py::cast(state.loop_closures));
              })
-        .def("_write_pose_graph", &RetroSLAM::WritePoseGraph, "filename"_a)
         .def("_loop_closures", &RetroSLAM::LoopClosures);
 }

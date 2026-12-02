@@ -28,6 +28,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <string>
 #include <tuple>
 #include <unordered_map>
 #include <vector>
@@ -73,6 +74,8 @@ struct VoxelMap {
     Vector3dVector PointsWithinRadiusFromLocation(const Eigen::Vector3d &location,
                                                   const double radius) const;
     std::tuple<Vector3dVector, Vector3dVector> PerVoxelMeanAndNormal();
+
+    void SaveAsPLY(const std::string &filename) const;
 
     size_t num_points_ = 0;
     double voxel_size_;

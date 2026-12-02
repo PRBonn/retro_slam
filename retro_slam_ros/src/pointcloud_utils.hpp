@@ -27,7 +27,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <fstream>
 #include <optional>
 #include <string>
 #include <utility>
@@ -81,23 +80,6 @@ const PointCloudSchema default_schema_xyz_normal{
     create_point_field("ny", 16, PointField::FLOAT32, 1),
     create_point_field("nz", 20, PointField::FLOAT32, 1),
     std::nullopt};
-
-void save_pointcloud_as_ply(const std::string &filename, const Vector3dVector &points) {
-    std::ofstream ply_file(filename, std::ios_base::out | std::ios::binary);
-    ply_file << "ply\n";
-    ply_file << "format binary_little_endian 1.0\n";
-    ply_file << "element vertex " << points.size() << "\n";
-    ply_file << "property double x\n";
-    ply_file << "property double y\n";
-    ply_file << "property double z\n";
-    ply_file << "end_header\n";
-
-    std::for_each(points.cbegin(), points.cend(), [&](const auto &point) {
-        ply_file.write(reinterpret_cast<const char *>(point.data()),
-                       sizeof(point[0]) * point.size());
-    });
-    ply_file.close();
-}
 
 PointCloud2 create_pointcloud2_msg(const Header &header,
                                    const size_t n_points,

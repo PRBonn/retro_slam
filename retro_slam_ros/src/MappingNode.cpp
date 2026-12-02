@@ -50,7 +50,6 @@
 using Vector3dVector = std::vector<Eigen::Vector3d>;
 using pointcloud_utils::default_schema_xyz;
 using pointcloud_utils::ros_pointcloud2_to_vector_of_eigen;
-using pointcloud_utils::save_pointcloud_as_ply;
 using pointcloud_utils::vector_of_eigen_to_ros_pointcloud2;
 using utils::covariance_ros_array_to_eigen_hessian;
 
@@ -382,32 +381,24 @@ void MappingNode::GlobalMapServiceServer(
     std::shared_ptr<example_interfaces::srv::Trigger::Response> response) {
     RCLCPP_INFO(get_logger(), "Global map saver service called.");
     (void)request;
-    DumpGlobalMapToDisk();
+    DumpMetadata();
     response->success = true;
-    response->message = "Generating global map and saving to disk.";
+    response->message = "Generating global map and saving metadata to disk.";
 }
 
-void MappingNode::DumpGlobalMapToDisk() {
+void MappingNode::DumpMetadata() {
     std::unique_lock<std::mutex> slam_lock(slam_core_access_mutex_);
-    global_map_voxel_grid_->Clear();
-    const auto &submaps = slam_pipeline_->Submaps();
-    for (auto it = submaps.cbegin(); it != submaps.cend() - 1; ++it) {
-        const auto &submap = *it;
-        global_map_voxel_grid_->IntegrateFrame(submap.pcd_, submap.keypose_);
-    }
-    const auto pointcloud = global_map_voxel_grid_->Pointcloud();
-    slam_pipeline_->WritePoseGraph(output_dir_ / "pose_graph.g2o");
-    save_poses_kitti_format(output_dir_ / "poses_kitti.txt", slam_pipeline_->Poses());
-    save_loop_closure_indices(output_dir_ / "loop_closures.txt", slam_pipeline_->LoopClosures());
+    slam_pipeline_->DumpMetadata(output_dir_);
     slam_lock.unlock();
-    save_pointcloud_as_ply(output_dir_ / "global_map.ply", pointcloud);
-    RCLCPP_INFO(get_logger(), "Global map saved to disk at %s", output_dir_.c_str());
+
+    RCLCPP_INFO(get_logger(), "Metadata saved to disk at %s", output_dir_.c_str());
 }
 
 void MappingNode::ExitServiceServer(
     const std::shared_ptr<example_interfaces::srv::Trigger::Request> request,
     std::shared_ptr<example_interfaces::srv::Trigger::Response> response) {
-    RCLCPP_INFO(get_logger(), "Exiting mapping node. Finalizing and saving global map to disk.");
+    RCLCPP_INFO(get_logger(),
+                "Exiting mapping node. Finalizing and saving global map and metadata to disk.");
     (void)request;
     FinalizeAndQueueRemainingLocalMapData();
     {
@@ -415,9 +406,9 @@ void MappingNode::ExitServiceServer(
         local_map_cv_.wait(
             lock, [this] { return local_map_data_queue_.empty() && !processing_local_map_; });
     }
-    DumpGlobalMapToDisk();
+    DumpMetadata();
     response->success = true;
-    response->message = "Generating global map and saving to disk.";
+    response->message = "Generating global map and saving metadata to disk.";
 }
 }  // namespace retro_slam_ros
 

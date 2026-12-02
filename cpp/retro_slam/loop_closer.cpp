@@ -23,7 +23,10 @@
 
 #include <Eigen/Core>
 #include <Eigen/Geometry>
+#include <filesystem>
+#include <fstream>
 #include <sophus/se3.hpp>
+#include <string>
 #include <vector>
 
 #include "RetroSlamConfig.h"
@@ -44,5 +47,23 @@ ClosureResult LoopCloser::Compute(const std::vector<Eigen::Vector3d> &points,
         return {closure.source_id, query_id_, Eigen::Isometry3d(closure.pose), true};
     }
     return {-1, query_id_, Eigen::Isometry3d::Identity(), false};
+}
+
+void LoopCloser::DumpMetadata(const std::string &results_dir) const {
+    std::string loop_closer_results_dir = results_dir + "/loop_closures";
+    std::filesystem::create_directories(loop_closer_results_dir);
+
+    detector_.SaveHbstDatabase(loop_closer_results_dir + "/hbst_database.bin");
+
+    std::ofstream ground_alignments_file(loop_closer_results_dir + "/ground_alignments_kitti.txt");
+    for (int map_id = 0; map_id < query_id_; ++map_id) {
+        const Eigen::Matrix<double, 3, 4> &ground_alignment =
+            detector_.getGroundAlignmentFromId(map_id).block<3, 4>(0, 0);
+        ground_alignments_file << ground_alignment.format(Eigen::IOFormat(Eigen::StreamPrecision,
+                                                                          Eigen::DontAlignCols, " ",
+                                                                          " ", "", "", "", "\n"))
+                               << std::endl;
+    }
+    ground_alignments_file.close();
 }
 }  // namespace retro_slam
