@@ -23,6 +23,7 @@
 
 #include <Eigen/Core>
 #include <Eigen/Geometry>
+#include <cstdint>
 #include <span>
 #include <string>
 #include <tuple>
@@ -35,7 +36,7 @@
 #include "submap_graph.hpp"
 #include "voxel_map.hpp"
 
-namespace {
+namespace retro_slam {
 struct SubmapClosureCandidate {
     int src_id;
     int tgt_id;
@@ -54,9 +55,7 @@ struct SubmapClosureCandidate {
           tgt_scan_id(tgt_scan_id),
           initial_guess(initial_guess) {}
 };
-}  // namespace
 
-namespace retro_slam {
 struct SlamState {
     int last_closure_query_id = -1;
     int last_closure_ref_id = -1;
@@ -64,65 +63,46 @@ struct SlamState {
     Eigen::Isometry3d localmap_T_scan = Eigen::Isometry3d::Identity();
     Eigen::Isometry3d odom_T_submap = Eigen::Isometry3d::Identity();
     Eigen::Isometry3d submap_T_scan = Eigen::Isometry3d::Identity();
-
-    std::vector<std::vector<int>> submaps_per_localmap;
+    std::vector<std::vector<size_t>> submaps_per_localmap;
 };
 
-struct Closures {
+struct LoopClosure {
     int ref_scan_id;
     int query_scan_id;
-    Closures(const int ref_id, const int query_id) : ref_scan_id(ref_id), query_scan_id(query_id) {}
-};
-
-struct VisualizationState {
-    std::vector<Eigen::Isometry3d> global_trajectory;
-    std::vector<Eigen::Isometry3d> local_trajectory;
-    std::vector<Eigen::Isometry3d> keyposes;
-    std::vector<Eigen::Vector3d> latest_scan_points;
-    Eigen::Isometry3d latest_scan_pose = Eigen::Isometry3d::Identity();
-    std::vector<Closures> loop_closures;
+    LoopClosure(const int ref_id, const int query_id)
+        : ref_scan_id(ref_id), query_scan_id(query_id) {}
 };
 
 class RetroSLAM {
 public:
     explicit RetroSLAM(const RetroSlamConfig &config);
+
     void ProcessScan(const std::vector<Eigen::Vector3d> &scan_points,
                      const std::vector<double> &scan_timestamps);
+    void Exit();
+    void DumpMetadata(const std::string &results_dir) const;
+
+    // Back-end entry points for front-ends that do their own local mapping (the ROS node).
     void FinalizeSubmap(const std::vector<Eigen::Isometry3d> &trajectory,
                         const std::vector<Eigen::Matrix<double, 6, 6>> &hessians,
                         const std::vector<Eigen::Vector3d> &pointcloud);
     bool ComputeClosures(const std::vector<Eigen::Vector3d> &query_points,
                          const std::vector<Eigen::Vector3d> &voxel_means,
                          const std::vector<Eigen::Vector3d> &voxel_normals);
-    void DumpMetadata(const std::string &results_dir) const;
-    void Exit();
 
+    // Graph state
+    std::uint64_t GraphVersion() const { return graph_version_; }
     std::vector<Eigen::Isometry3d> Poses() const { return optimizer_.Estimates(); }
     std::vector<Eigen::Isometry3d> SubmapKeyposes() const { return submap_graph_.Keyposes(); }
-    std::vector<Eigen::Isometry3d> LocalMapKeyposes() const {
-        const auto submap_keyposes = submap_graph_.Keyposes();
-        std::vector<Eigen::Isometry3d> local_map_keyposes;
-        local_map_keyposes.reserve(slam_state_.submaps_per_localmap.size());
-        for (const auto &submap_ids : slam_state_.submaps_per_localmap) {
-            local_map_keyposes.emplace_back(submap_keyposes[static_cast<size_t>(submap_ids[0])]);
-        }
-        return local_map_keyposes;
-    }
+    std::vector<Eigen::Isometry3d> LocalMapKeyposes() const;
+    std::span<const Submap> Submaps() const { return submap_graph_.Submaps(); }
+    const std::vector<LoopClosure> &LoopClosures() const { return loop_closures_; }
 
     Eigen::Isometry3d CurrentKeypose() const { return submap_graph_.CurrentKeypose(); }
-    const std::vector<Submap> &Submaps() const { return submap_graph_.graph_; }
-    const std::vector<Closures> &LoopClosures() const { return loop_closures_; }
-
-    VisualizationState LatestVisualizationState() const {
-        VisualizationState state;
-        state.global_trajectory = optimizer_.Estimates();
-        state.local_trajectory = local_trajectory_;
-        state.keyposes = submap_graph_.Keyposes();
-        state.latest_scan_points = latest_scan_points_;
-        state.latest_scan_pose = latest_scan_pose_;
-        state.loop_closures = loop_closures_;
-        return state;
-    }
+    const std::vector<Eigen::Isometry3d> &LocalTrajectory() const { return local_trajectory_; }
+    const std::vector<Eigen::Vector3d> &LatestScanPoints() const { return latest_scan_points_; }
+    const Eigen::Isometry3d &LatestScanPose() const { return latest_scan_pose_; }
+    std::vector<Eigen::Vector3d> GlobalMapPoints() const { return GenerateGlobalMap(); }
 
 private:
     void ResetSubmapState();
@@ -132,32 +112,29 @@ private:
     GenerateLocalMapSplit();
     void ResetLocalMapState();
 
-private:
-    bool ComputeLoopClosureConstraints(const int src_localmap_id,
-                                       const int tgt_localmap_id,
-                                       const Eigen::Isometry3d &pose_constraint);
-
+    std::span<const Submap> LocalMapSubmaps(const int localmap_id) const {
+        const auto &submap_ids =
+            slam_state_.submaps_per_localmap.at(static_cast<size_t>(localmap_id));
+        return submap_graph_.Submaps().subspan(submap_ids.front(), submap_ids.size());
+    }
     void ComputeGraphTraversalConstraints(const int current_localmap_query_id,
                                           const int current_localmap_ref_id);
-
     std::vector<SubmapClosureCandidate> FindSubmapClosureCandidates(
-        const std::span<Submap> &src_submaps,
-        const std::span<Submap> &tgt_submaps,
+        const std::span<const Submap> &src_submaps,
+        const std::span<const Submap> &tgt_submaps,
         const Eigen::Isometry3d &rel_pose_constraint);
-
     bool RegisterSubmapClosures(const std::vector<SubmapClosureCandidate> &results);
-    bool RegisterSubmapTraversals(const std::vector<SubmapClosureCandidate> &results);
-
     void OptimizePoseGraph();
+    std::vector<Eigen::Vector3d> GenerateGlobalMap() const;
 
 private:
     RetroSlamConfig config_;
+    double hausdorff_distance_threshold_ = 0.0;
 
     SlamState slam_state_{};
     std::vector<Eigen::Isometry3d> local_trajectory_;
     std::vector<Eigen::Matrix<double, 6, 6>> hessians_;
-    std::vector<int> submap_ids_in_local_map_;
-    double hausdorff_distance_threshold_ = 0.0;
+    std::vector<size_t> submap_ids_in_local_map_;
 
     kiss_icp::pipeline::KissICP odometry_pipeline_;
     SubmapGraph submap_graph_;
@@ -169,6 +146,7 @@ private:
     std::vector<Eigen::Vector3d> latest_scan_points_;
     Eigen::Isometry3d latest_scan_pose_ = Eigen::Isometry3d::Identity();
 
-    std::vector<Closures> loop_closures_;
+    std::vector<LoopClosure> loop_closures_;
+    std::uint64_t graph_version_ = 0;
 };
 }  // namespace retro_slam

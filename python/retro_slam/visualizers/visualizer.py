@@ -23,42 +23,20 @@ from abc import ABC
 
 import numpy as np
 
-try:
-    import rerun
-except ImportError:
-    print("Please install rerun with `pip install rerun-sdk` to enable visualization.")
+from retro_slam.slam import RetroSLAM
 
 
-VIRIDIS = np.array(
-    [
-        [68, 1, 84],
-        [71, 44, 122],
-        [59, 81, 139],
-        [44, 113, 142],
-        [33, 144, 140],
-        [39, 173, 129],
-        [92, 200, 99],
-        [170, 220, 50],
-        [253, 231, 37],
-    ],
-    dtype=np.uint8,
-)
+def color_by_height(points: np.ndarray) -> np.ndarray:
+    h = points[:, 2]
+    lo, hi = np.percentile(h, 1), np.percentile(h, 99)
+    t = (h - lo) / max(hi - lo, 1e-9)
 
+    r = np.abs(2.0 * t - 0.5) * 255
+    g = np.sin(np.pi * t) * 255
+    b = np.cos(0.5 * np.pi * t) * 255
 
-def height_colors(points: np.ndarray, color_map: np.ndarray = VIRIDIS) -> np.ndarray:
-    z = points[:, 2]
-    z_min, z_max = np.percentile(z, 1), np.percentile(z, 99)
-    z_clipped = np.clip(z, z_min, z_max)
-
-    norm_z = np.zeros_like(z) if z_max == z_min else (z_clipped - z_min) / (z_max - z_min)
-
-    idx = norm_z * (len(color_map) - 1)
-    idx_low = np.floor(idx).astype(int)
-    idx_high = np.clip(idx_low + 1, 0, len(color_map) - 1)
-    alpha = idx - idx_low
-    return (
-        (1 - alpha)[:, None] * color_map[idx_low] + alpha[:, None] * color_map[idx_high]
-    ).astype(np.uint8)
+    colors = np.clip(np.stack([r, g, b], axis=-1), 0, 255).astype(np.uint8)
+    return colors
 
 
 class StubViz(ABC):
@@ -68,57 +46,89 @@ class StubViz(ABC):
     def log_slam_state(self, *args, **kwargs):
         pass
 
+    def log_graph(self, *args, **kwargs):
+        pass
+
+    def log_global_map(self, *args, **kwargs):
+        pass
+
 
 class Viz(StubViz):
     def __init__(self):
-        rerun.init("retro_slam")
-        rerun.spawn(memory_limit="2GB")
+        try:
+            import rerun as rr
+        except ImportError as e:
+            raise ImportError(
+                "Visualization requires rerun: pip install 'retro-slam[all]' or rerun-sdk"
+            ) from e
+        self._rr = rr
+        self._rr.init("retro_slam")
+        self._rr.spawn(memory_limit="2GB")
+        self.frame_id = 0
+        self._logged_graph_version = None
 
-    def log_slam_state(
-        self, slam_object, scan: np.ndarray | None = None, time_ns: int | None = None
-    ):
-        state = slam_object.visualization_state
-        global_trajectory = np.asarray(state["global_trajectory"], dtype=np.float64)
-        local_trajectory = np.asarray(state["local_trajectory"], dtype=np.float64)
-        keyposes = np.asarray(state["keyposes"], dtype=np.float64)
-        latest_scan = np.asarray(state["latest_scan"], dtype=np.float64)
-        latest_pose = np.asarray(state.get("latest_scan_pose", np.eye(4)), dtype=np.float64)
-        loop_closures = state["loop_closures"]
-        if scan is not None:
-            latest_scan = np.asarray(scan, dtype=np.float64)
-        if time_ns is None:
-            time_ns = 0
-        scan_time_s = time_ns * 1e-9
-        rerun.set_time("data_time", timestamp=scan_time_s)
-        rerun.log("world/view_anchor", rerun.Transform3D(translation=latest_pose[:3, 3]))
+    def log_slam_state(self, slam_object: RetroSLAM):
+        self._rr.set_time("frame_id", sequence=self.frame_id)
+        frame = slam_object.latest_state_snapshot
+        pose = frame["latest_scan_pose"]
+        self._rr.log(
+            "world/view_anchor",
+            self._rr.Transform3D(translation=pose[:3, 3], mat3x3=pose[:3, :3]),
+        )
+        local_trajectory = frame["local_trajectory"]
+        if len(local_trajectory) > 0:
+            positions = (frame["current_keypose"] @ local_trajectory)[:, :3, 3]
+            self._rr.log("world/local_trajectory", self._rr.LineStrips3D([positions]))
 
-        if global_trajectory.size > 0:
-            traj_positions = global_trajectory[:, :3, 3]
-            rerun.log("world/global_trajectory", rerun.LineStrips3D([traj_positions]))
-
-        if local_trajectory.size > 0:
-            traj_positions = (keyposes[-1] @ local_trajectory)[:, :3, 3]
-            rerun.log("world/local_trajectory", rerun.LineStrips3D([traj_positions]))
-
-        if keyposes.size > 0:
-            key_positions = keyposes[:, :3, 3]
-            rerun.log(
-                "world/submap_keyposes",
-                rerun.Points3D(key_positions, radii=0.5, colors=[255, 184, 75]),
-            )
-
-        if latest_scan.size > 0:
-            scan_world = (latest_pose[:3, :3] @ latest_scan.T).T + latest_pose[:3, 3]
-            rerun.log(
+        scan = frame["latest_scan"]
+        if len(scan) > 0:
+            scan_world = (pose[:3, :3] @ scan.T).T + pose[:3, 3]
+            colors = color_by_height(scan_world)
+            self._rr.log(
                 "world/latest_scan",
-                rerun.Points3D(scan_world, radii=0.05, colors=height_colors(scan_world)),
+                self._rr.Points3D(scan_world, radii=0.075, colors=colors),
             )
-        if len(loop_closures) > 0:
-            rerun.log(
+
+        version = slam_object.graph_version
+        if version != self._logged_graph_version:
+            self._logged_graph_version = version
+            self.log_graph(slam_object)
+
+        self.frame_id += 1
+
+    def log_graph(self, slam_object: RetroSLAM):
+        poses = slam_object.poses
+        submap_keyposes = slam_object.submap_keyposes
+        if len(poses) > 0:
+            self._rr.log("world/global_trajectory", self._rr.LineStrips3D([poses[:, :3, 3]]))
+        if len(submap_keyposes) > 0:
+            key_positions = submap_keyposes[:, :3, 3]
+            self._rr.log(
+                "world/submap_keyposes",
+                self._rr.Points3D(key_positions, radii=0.5, colors=[255, 184, 75]),
+            )
+
+        closures = slam_object.loop_closures
+        if len(closures) > 0:
+            self._rr.log(
                 f"world/loop_closures",
-                rerun.LineStrips3D(
-                    [np.array([keyposes[i][:3, 3], keyposes[j][:3, 3]]) for i, j in loop_closures],
+                self._rr.LineStrips3D(
+                    [
+                        np.array([submap_keyposes[i][:3, 3], submap_keyposes[j][:3, 3]])
+                        for i, j in closures
+                    ],
                     radii=0.5,
                     colors=[0, 255, 0],
                 ),
             )
+
+    def log_global_map(self, slam_object: RetroSLAM):
+        global_map_points = slam_object.global_map_points
+        if len(global_map_points) > 0:
+            self._rr.log(
+                "world/global_map",
+                self._rr.Points3D(
+                    global_map_points, radii=0.05, colors=color_by_height(global_map_points)
+                ),
+            )
+        self._rr.set_time("frame_id", sequence=self.frame_id)

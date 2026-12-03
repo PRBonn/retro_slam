@@ -36,13 +36,13 @@
 namespace {
 const double kSqrt3 = std::sqrt(3.0);
 
-inline Voxel ToVoxelCoordinates(const Eigen::Vector3d &point, const double voxel_size) {
-    return Voxel(static_cast<int>(std::floor(point.x() / voxel_size)),
-                 static_cast<int>(std::floor(point.y() / voxel_size)),
-                 static_cast<int>(std::floor(point.z() / voxel_size)));
+inline Eigen::Vector3i ToVoxelCoordinates(const Eigen::Vector3d &point, const double voxel_size) {
+    return Eigen::Vector3i(static_cast<int>(std::floor(point.x() / voxel_size)),
+                           static_cast<int>(std::floor(point.y() / voxel_size)),
+                           static_cast<int>(std::floor(point.z() / voxel_size)));
 }
 
-inline Eigen::Vector3d ToWorldCoordinates(const Voxel &voxel, const double voxel_size) {
+inline Eigen::Vector3d ToWorldCoordinates(const Eigen::Vector3i &voxel, const double voxel_size) {
     return Eigen::Vector3d(static_cast<double>(voxel.x()) * voxel_size,
                            static_cast<double>(voxel.y()) * voxel_size,
                            static_cast<double>(voxel.z()) * voxel_size) +
@@ -85,8 +85,8 @@ VoxelMap::VoxelMap(const double voxel_size)
       map_resolution_sq_((voxel_size * voxel_size) / static_cast<double>(kMaxPointsPerVoxelBlock)) {
 }
 
-Vector3dVector VoxelMap::Pointcloud() const {
-    Vector3dVector points;
+std::vector<Eigen::Vector3d> VoxelMap::Pointcloud() const {
+    std::vector<Eigen::Vector3d> points;
     points.reserve(num_points_);
     for (auto it = map_.begin(); it != map_.end(); ++it) {
         const VoxelBlock &voxel_block = it->second;
@@ -95,11 +95,11 @@ Vector3dVector VoxelMap::Pointcloud() const {
     return points;
 }
 
-Vector3dVector VoxelMap::PointsWithinRadiusFromLocation(const Eigen::Vector3d &location,
-                                                        const double radius) const {
+std::vector<Eigen::Vector3d> VoxelMap::PointsWithinRadiusFromLocation(
+    const Eigen::Vector3d &location, const double radius) const {
     const double half_diagonal = 0.5 * kSqrt3 * voxel_size_;
     const auto max_distance2 = (radius + half_diagonal) * (radius + half_diagonal);
-    Vector3dVector nearby_points;
+    std::vector<Eigen::Vector3d> nearby_points;
     nearby_points.reserve(num_points_);
     for (auto it = map_.begin(); it != map_.end(); ++it) {
         if ((ToWorldCoordinates(it->first, voxel_size_) - location).squaredNorm() <
@@ -111,13 +111,14 @@ Vector3dVector VoxelMap::PointsWithinRadiusFromLocation(const Eigen::Vector3d &l
     return nearby_points;
 }
 
-std::tuple<Vector3dVector, Vector3dVector> VoxelMap::PerVoxelMeanAndNormal() {
-    Vector3dVector voxel_means;
+std::tuple<std::vector<Eigen::Vector3d>, std::vector<Eigen::Vector3d>>
+VoxelMap::PerVoxelMeanAndNormal() const {
+    std::vector<Eigen::Vector3d> voxel_means;
     voxel_means.reserve(map_.size());
-    Vector3dVector voxel_normals;
+    std::vector<Eigen::Vector3d> voxel_normals;
     voxel_normals.reserve(map_.size());
     for (auto it = map_.begin(); it != map_.end(); ++it) {
-        VoxelBlock &voxel_block = it->second;
+        const VoxelBlock &voxel_block = it->second;
         if (voxel_block.size() >= kMinPointsForCovarianceComputation) {
             const auto &[mean, normal] = ComputeMeanAndNormal(voxel_block);
             voxel_means.emplace_back(mean);
@@ -127,17 +128,18 @@ std::tuple<Vector3dVector, Vector3dVector> VoxelMap::PerVoxelMeanAndNormal() {
     return {std::move(voxel_means), std::move(voxel_normals)};
 }
 
-void VoxelMap::IntegrateFrame(const Vector3dVector &points, const Eigen::Isometry3d &pose) {
+void VoxelMap::IntegrateFrame(const std::vector<Eigen::Vector3d> &points,
+                              const Eigen::Isometry3d &pose) {
     std::vector<Eigen::Vector3d> points_transformed(points.size());
     std::transform(points.cbegin(), points.cend(), points_transformed.begin(),
                    [&](const auto &point) { return pose * point; });
     AddPoints(points_transformed);
 }
 
-void VoxelMap::AddPoints(const Vector3dVector &points) {
+void VoxelMap::AddPoints(const std::vector<Eigen::Vector3d> &points) {
     for (const auto &point : points) {
         {
-            const Voxel voxel = ToVoxelCoordinates(point, voxel_size_);
+            const auto voxel = ToVoxelCoordinates(point, voxel_size_);
             VoxelBlock &voxel_block = map_[voxel];
             if (voxel_block.size() == kMaxPointsPerVoxelBlock ||
                 std::any_of(voxel_block.cbegin(), voxel_block.cend(),
@@ -152,8 +154,7 @@ void VoxelMap::AddPoints(const Vector3dVector &points) {
     }
 }
 
-void VoxelMap::SaveAsPLY(const std::string &filename) const {
-    const auto points = this->Pointcloud();
+void VoxelMap::SaveAsPLY(const std::string &filename, const std::vector<Eigen::Vector3d> &points) {
     std::ofstream ply_file(filename, std::ios_base::out | std::ios::binary);
     ply_file << "ply\n";
     ply_file << "format binary_little_endian 1.0\n";

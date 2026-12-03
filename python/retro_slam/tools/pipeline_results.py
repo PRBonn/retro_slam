@@ -28,6 +28,13 @@ from rich.console import Console
 from rich.table import Table
 
 
+@dataclass
+class Metric:
+    desc: str
+    units: str
+    value: float
+
+
 class PipelineResults:
     def __init__(self) -> None:
         self._results = []
@@ -39,12 +46,6 @@ class PipelineResults:
         self.log_to_console()
 
     def append(self, desc: str, units: str, value: float, trunc: bool = False):
-        @dataclass
-        class Metric:
-            desc: str
-            units: str
-            value: float
-
         self._results.append(Metric(desc, units, int(value) if trunc else value))
 
     def log_to_file(self, filename: str, title: Optional[str]) -> None:

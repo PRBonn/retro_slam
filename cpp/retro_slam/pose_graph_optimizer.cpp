@@ -24,7 +24,6 @@
 #include <g2o/core/block_solver.h>
 #include <g2o/core/factory.h>
 #include <g2o/core/optimization_algorithm_dogleg.h>
-#include <g2o/core/robust_kernel_impl.h>
 #include <g2o/core/sparse_optimizer_terminate_action.h>
 #include <g2o/solvers/cholmod/linear_solver_cholmod.h>
 #include <g2o/stuff/macros.h>
@@ -74,21 +73,15 @@ void PoseGraphOptimizer::AddVariable(const int id, const Eigen::Isometry3d &pose
     graph_->addVertex(variable);
 }
 
-void PoseGraphOptimizer::AddFactor(const int id_source,
-                                   const int id_target,
+void PoseGraphOptimizer::AddFactor(const int id_to,
+                                   const int id_from,
                                    const Eigen::Isometry3d &relative_pose,
-                                   const Eigen::Matrix6d &information_matrix,
-                                   const bool robust_kernel) {
+                                   const Eigen::Matrix<double, 6, 6> &information_matrix) {
     g2o::EdgeSE3 *factor = new g2o::EdgeSE3();
-    factor->setVertex(0, graph_->vertex(id_target));
-    factor->setVertex(1, graph_->vertex(id_source));
+    factor->setVertex(0, graph_->vertex(id_from));
+    factor->setVertex(1, graph_->vertex(id_to));
     factor->setInformation(information_matrix);
     factor->setMeasurement(relative_pose);
-    if (robust_kernel) {
-        g2o::RobustKernelDCS *rk = new g2o::RobustKernelDCS;
-        rk->setDelta(1.0);
-        factor->setRobustKernel(rk);
-    }
     graph_->addEdge(factor);
 }
 
@@ -97,7 +90,7 @@ std::vector<Eigen::Isometry3d> PoseGraphOptimizer::Estimates() const {
     std::vector<Eigen::Isometry3d> poses(variables.size());
     std::for_each(variables.cbegin(), variables.cend(), [&](const auto &id_var) {
         const auto &[id, v] = id_var;
-        poses[id] = static_cast<g2o::VertexSE3 *>(v)->estimate();
+        poses[static_cast<size_t>(id)] = static_cast<g2o::VertexSE3 *>(v)->estimate();
     });
     return poses;
 }

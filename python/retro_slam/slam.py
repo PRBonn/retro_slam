@@ -31,16 +31,17 @@ class RetroSLAM:
         self.retro_slam = retro_slam_pybind._RetroSLAM(self.config.model_dump())
 
     def process_scan(self, frame: np.ndarray, timestamps: np.ndarray):
-        scan_to_odom_pose = self.retro_slam._process_scan(
-            retro_slam_pybind._Vector3dVector(frame), timestamps.ravel()
-        )
-        return scan_to_odom_pose
+        self.retro_slam._process_scan(retro_slam_pybind._Vector3dVector(frame), timestamps.ravel())
 
     def exit(self):
         self.retro_slam._exit()
 
     def dump_metadata(self, filename: str):
         self.retro_slam._dump_metadata(filename)
+
+    @property
+    def graph_version(self) -> int:
+        return self.retro_slam._graph_version
 
     @property
     def poses(self) -> np.ndarray:
@@ -55,24 +56,24 @@ class RetroSLAM:
         return np.asarray(self.retro_slam._local_map_keyposes())
 
     @property
+    def global_map_points(self) -> np.ndarray:
+        return np.asarray(self.retro_slam._global_map_points())
+
+    @property
     def loop_closures(self):
         return np.asarray(self.retro_slam._loop_closures())
 
     @property
-    def visualization_state(self):
+    def latest_state_snapshot(self):
         (
-            global_trajectory,
-            local_trajectory,
-            submap_keyposes,
             latest_scan,
             latest_pose,
-            loop_closures,
-        ) = self.retro_slam._visualization_state()
+            current_keypose,
+            local_trajectory,
+        ) = self.retro_slam._latest_state_snapshot()
         return {
-            "global_trajectory": np.asarray(global_trajectory),
-            "local_trajectory": np.asarray(local_trajectory),
-            "keyposes": np.asarray(submap_keyposes),
             "latest_scan": np.asarray(latest_scan),
             "latest_scan_pose": np.asarray(latest_pose),
-            "loop_closures": loop_closures,
+            "current_keypose": np.asarray(current_keypose),
+            "local_trajectory": np.asarray(local_trajectory),
         }
