@@ -44,7 +44,7 @@ SubmapGraph::SubmapGraph(const kiss_icp::pipeline::KISSConfig &odometry_config)
 }
 
 std::vector<Eigen::Isometry3d> SubmapGraph::Keyposes() const {
-    std::vector<Eigen::Isometry3d> poses(graph_.size());
+    std::vector<Eigen::Isometry3d> poses(graph_.size() - 1);
     std::transform(graph_.cbegin(), graph_.cend() - 1, poses.begin(),
                    [](const auto &submap) { return submap.keypose_; });
     return poses;
