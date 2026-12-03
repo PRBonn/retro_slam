@@ -24,8 +24,13 @@
 #include <Eigen/Core>
 #include <chrono>
 #include <cmath>
+#include <ctime>
 #include <filesystem>
+#include <fstream>
+#include <iomanip>
 #include <mutex>
+#include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -189,13 +194,18 @@ void MappingNode::InitializeSubscribers() {
     rclcpp::SubscriptionOptions options;
     scan_callback_group_ = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
     options.callback_group = scan_callback_group_;
+
+    const rclcpp::QoS sensor_qos = rclcpp::SensorDataQoS().keep_last(20);
+#if RCLCPP_VERSION_MAJOR >= 29
+    const rclcpp::QoS &subscriber_qos = sensor_qos;
+#else  // Humble, Jazzy
+    const rmw_qos_profile_t subscriber_qos = sensor_qos.get_rmw_qos_profile();
+#endif
     deskewed_frame_subscriber_ =
         std::make_shared<message_filters::Subscriber<sensor_msgs::msg::PointCloud2>>(
-            this, "deskewed_frame", rclcpp::SensorDataQoS().keep_last(20).get_rmw_qos_profile(),
-            options);
+            this, "deskewed_frame", subscriber_qos, options);
     odometry_subscriber_ = std::make_shared<message_filters::Subscriber<nav_msgs::msg::Odometry>>(
-        this, "lidar_odometry", rclcpp::SensorDataQoS().keep_last(20).get_rmw_qos_profile(),
-        options);
+        this, "lidar_odometry", subscriber_qos, options);
 
     synchronized_odometry_subscriber_ =
         std::make_shared<message_filters::Synchronizer<NodeSyncPolicy>>(
