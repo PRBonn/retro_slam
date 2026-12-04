@@ -8,7 +8,7 @@
     <br />
     <a href="https://github.com/PRBonn/retro_slam/blob/main/README.md#Install">Install</a>
     <span>&nbsp;&nbsp;•&nbsp;&nbsp;</span>
-    <a href="https://www.ipb.uni-bonn.de/pdfs/gupta2026arxiv.pdf">Paper</a>
+    <a href="https://www.ipb.uni-bonn.de/pdfs/gupta2026ral.pdf">Paper</a>
     <span>&nbsp;&nbsp;•&nbsp;&nbsp;</span>
     <a href=https://github.com/PRBonn/retro_slam/issues>Contact Us</a>
   <br />
@@ -67,13 +67,17 @@ For more detailed instructions on the ROS wrapper, please visit this [README](re
 ## Citation
 If you use this library for any academic work, please cite our original paper:
 ```bib
-@article{gupta2026arxiv,
-  author   = {S. Gupta and N. Trekel and L.Wiesmann and C. Stachniss},
+@article{gupta2027ral,
+  author   = {Saurabh Gupta and Niklas Trekel and Louis Bonerath and Cyrill Stachniss},
   title    = {{Improving Map Consistency in Graph-Based LiDAR SLAM Through Information-Aware Odometry and Retroactive Loop Closure}},
-  journal  = {arXiv preprint},
-  year     = 2026,
-  volume   = {arXiv:2607.13516},
-  url      = {https://arxiv.org/pdf/2607.13516},
+  journal  = {IEEE Robotics and Automation Letters (RA-L)},
+  volume   = {},
+  number   = {},
+  pages    = {},
+  year     = {2026},
+  doi      = {},
+  note     = {Accepted},
+  url      = {https://www.ipb.uni-bonn.de/pdfs/gupta2026ral.pdf}
 }
 ```
 
