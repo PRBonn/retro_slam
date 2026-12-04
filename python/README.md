@@ -6,6 +6,10 @@
     <a href="https://github.com/PRBonn/retro_slam/blob/main/"><img src="https://img.shields.io/badge/mac%20os-000000?&logo=apple&logoColor=white" /></a>
     <br />
     <br />
+
+[![C++ API](https://github.com/PRBonn/retro_slam/actions/workflows/cpp.yml/badge.svg)](https://github.com/PRBonn/retro_slam/actions/workflows/cpp.yml) [![ROS nodes](https://github.com/PRBonn/retro_slam/actions/workflows/ros.yml/badge.svg)](https://github.com/PRBonn/retro_slam/actions/workflows/ros.yml) [![Python API](https://github.com/PRBonn/retro_slam/actions/workflows/python.yml/badge.svg)](https://github.com/PRBonn/retro_slam/actions/workflows/python.yml) 
+  <br />
+  <br />
     <a href="https://github.com/PRBonn/retro_slam/blob/main/README.md#Install">Install</a>
     <span>&nbsp;&nbsp;•&nbsp;&nbsp;</span>
     <a href="https://www.ipb.uni-bonn.de/pdfs/gupta2026ral.pdf">Paper</a>
