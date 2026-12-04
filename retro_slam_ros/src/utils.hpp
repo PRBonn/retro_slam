@@ -21,14 +21,13 @@
 // SOFTWARE.
 #pragma once
 
-#include <tf2_ros/buffer.h>
-
 #include <Eigen/Core>
 #include <Eigen/Geometry>
 #include <algorithm>
 #include <array>
 #include <memory>
 #include <string>
+#include <tf2_ros/buffer.hpp>
 
 // ROS 2
 #include <tf2_eigen/tf2_eigen.hpp>

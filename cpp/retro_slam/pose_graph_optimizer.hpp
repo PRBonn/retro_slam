@@ -29,10 +29,6 @@
 #include <string>
 #include <vector>
 
-namespace Eigen {
-using Matrix6d = Eigen::Matrix<double, 6, 6>;
-}  // namespace Eigen
-
 namespace retro_slam {
 class PoseGraphOptimizer {
 public:
@@ -41,11 +37,10 @@ public:
     void FixVariable(const int id);
     void AddVariable(const int id, const Eigen::Isometry3d &pose);
 
-    void AddFactor(const int id_source,
-                   const int id_target,
+    void AddFactor(const int id_to,
+                   const int id_from,
                    const Eigen::Isometry3d &relative_pose,
-                   const Eigen::Matrix6d &information_matrix,
-                   const bool robust_kernel);
+                   const Eigen::Matrix<double, 6, 6> &information_matrix);
 
     [[nodiscard]] std::vector<Eigen::Isometry3d> Estimates() const;
 

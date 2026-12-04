@@ -59,10 +59,8 @@ void LoopCloser::DumpMetadata(const std::string &results_dir) const {
     for (int map_id = 0; map_id <= query_id_; ++map_id) {
         const Eigen::Matrix<double, 3, 4> &ground_alignment =
             detector_.getGroundAlignmentFromId(map_id).block<3, 4>(0, 0);
-        ground_alignments_file << ground_alignment.format(Eigen::IOFormat(Eigen::StreamPrecision,
-                                                                          Eigen::DontAlignCols, " ",
-                                                                          " ", "", "", "", "\n"))
-                               << std::endl;
+        ground_alignments_file << ground_alignment.format(Eigen::IOFormat(
+            Eigen::StreamPrecision, Eigen::DontAlignCols, " ", " ", "", "", "", "\n"));
     }
     ground_alignments_file.close();
 }

@@ -23,68 +23,57 @@
 
 #include <Eigen/Core>
 #include <Eigen/Geometry>
+#include <span>
 #include <vector>
 
-#include "kiss_icp/core/Registration.hpp"
 #include "kiss_icp/pipeline/KissICP.hpp"
-#include "voxel_map.hpp"
-
-namespace {
-constexpr double kKernelScaleFactor = 3.0;
-constexpr double kVoxelSize = 0.5;
-const double kIcpThreshold = std::sqrt(kKernelScaleFactor) * kVoxelSize;
-}  // namespace
-
-namespace Eigen {
-using Matrix6d = Eigen::Matrix<double, 6, 6>;
-}
 
 namespace retro_slam {
 struct Result {
     Eigen::Isometry3d refined_pose;
-    Eigen::Matrix6d hessian;
+    Eigen::Matrix<double, 6, 6> hessian;
     double fitness_score;
 };
 
 struct Submap {
-    Submap(const int submap_id, const int scan_id, const Eigen::Isometry3d &keypose)
+    Submap(const size_t submap_id, const size_t scan_id, const Eigen::Isometry3d &keypose)
         : submap_id_(submap_id), scan_id_(scan_id), keypose_(keypose.matrix()) {}
 
-    void emplace_back(const Eigen::Isometry3d &pose) { traj_.emplace_back(pose.matrix()); }
-    Eigen::Isometry3d endpose() const {
-        return traj_.size() > 0 ? keypose_ * traj_.back() : keypose_;
-    }
+    Eigen::Isometry3d endpose() const { return traj_.empty() ? keypose_ : keypose_ * traj_.back(); }
 
-    int submap_id_;
-    int scan_id_;
+    size_t submap_id_;
+    size_t scan_id_;
     Eigen::Isometry3d keypose_;
-    std::vector<Eigen::Isometry3d> traj_;
-    std::vector<Eigen::Vector3d> pcd_;
+    std::vector<Eigen::Isometry3d> traj_;  // Scan poses relative to the submap keypose
+    std::vector<Eigen::Vector3d> pcd_;     // Pointcloud of the submap in the submap frame
 };
 
-struct SubmapGraph {
+class SubmapGraph {
+public:
     SubmapGraph(const kiss_icp::pipeline::KISSConfig &odometry_config);
 
-    const Submap &operator[](const int id) const { return graph_.at(id); }
-
+    const Submap &operator[](const size_t id) const { return graph_.at(id); }
+    std::span<const Submap> Submaps() const {
+        return std::span<const Submap>(graph_.begin(), graph_.end() - 1);
+    }
     std::vector<Eigen::Isometry3d> Keyposes() const;
 
-    Submap &CurrentSubmap() { return graph_.back(); }
-
+    const Submap &CurrentSubmap() const { return graph_.back(); }
+    size_t CurrentSubmapId() const { return current_submap_id_; }
     Eigen::Isometry3d CurrentKeypose() const { return graph_.back().keypose_; }
-
-    void EraseCurrentSubmap() {
-        graph_.pop_back();
-        current_submap_id_--;
-    }
 
     void FinalizeSubmap(const std::vector<Eigen::Isometry3d> &local_trajectory,
                         const std::vector<Eigen::Vector3d> &pointcloud);
 
+    // Overwrite keyposes and relative trajectories from pose graph estimates
+    void UpdateFromPoseGraphEstimates(const std::vector<Eigen::Isometry3d> &estimates);
+
     Result RegisterSubmaps(const int source_id,
                            const int target_id,
                            const Eigen::Isometry3d &initial_guess) const;
-    int current_submap_id_ = 0;
+
+private:
+    size_t current_submap_id_ = 0;
     std::vector<Submap> graph_;
     kiss_icp::pipeline::KISSConfig odometry_config_;
 };

@@ -75,7 +75,7 @@ public:
     MappingNode &operator=(MappingNode &&) = delete;
 
     explicit MappingNode(const rclcpp::NodeOptions &options);
-    ~MappingNode() = default;
+    ~MappingNode() override;
 
 private:
     void LoadConfig();
@@ -97,18 +97,13 @@ private:
     void TruncatedGlobalMapPublisher();
     void OdomToMapTF2Publisher();
 
-    void GlobalMapServiceServer(
-        const std::shared_ptr<example_interfaces::srv::Trigger::Request> request,
-        std::shared_ptr<example_interfaces::srv::Trigger::Response> response);
-
     void ExitServiceServer(const std::shared_ptr<example_interfaces::srv::Trigger::Request> request,
                            std::shared_ptr<example_interfaces::srv::Trigger::Response> response);
-    void DumpMetadata();
 
 private:
     std::string map_frame_;
     std::string odom_frame_;
-    RetroSlamConfig slam_config_;
+    retro_slam::RetroSlamConfig slam_config_;
 
     std::unique_ptr<retro_slam::VoxelMap> submap_voxel_grid_;
     std::unique_ptr<retro_slam::VoxelMap> local_map_voxel_grid_;
@@ -121,6 +116,9 @@ private:
     std::shared_ptr<message_filters::Synchronizer<NodeSyncPolicy>>
         synchronized_odometry_subscriber_;
 
+    rclcpp::CallbackGroup::SharedPtr scan_callback_group_;
+    rclcpp::CallbackGroup::SharedPtr map_publisher_callback_group_;
+
     std::mutex slam_core_access_mutex_;
     rclcpp::TimerBase::SharedPtr global_map_publish_timer_;
     rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr global_map_publisher_;
@@ -129,7 +127,6 @@ private:
     rclcpp::TimerBase::SharedPtr map_T_odom_publish_timer_;
     std::unique_ptr<tf2_ros::TransformBroadcaster> map_T_odom_publisher_;
 
-    rclcpp::Service<example_interfaces::srv::Trigger>::SharedPtr global_map_saver_service_;
     rclcpp::Service<example_interfaces::srv::Trigger>::SharedPtr exit_service_;
 
     std::unique_ptr<retro_slam::RetroSLAM> slam_pipeline_;
@@ -158,6 +155,7 @@ private:
     std::mutex local_map_queue_mutex_;
     std::condition_variable local_map_cv_;
     bool processing_local_map_{false};
+    bool stop_requested_{false};
 
     std::filesystem::path output_dir_;
 };

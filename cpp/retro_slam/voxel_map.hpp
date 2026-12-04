@@ -33,20 +33,16 @@
 #include <unordered_map>
 #include <vector>
 
-using Vector3dVector = std::vector<Eigen::Vector3d>;
-using Voxel = Eigen::Vector3i;
-
 struct VoxelHash {
-    std::size_t operator()(const Voxel &voxel) const {
+    std::size_t operator()(const Eigen::Vector3i &voxel) const {
         const uint32_t *vec = reinterpret_cast<const uint32_t *>(voxel.data());
         return (vec[0] * 73856093 ^ vec[1] * 19349669 ^ vec[2] * 83492791);
     }
 };
 
+namespace retro_slam {
 constexpr unsigned int kMaxPointsPerVoxelBlock = 20;
 constexpr unsigned int kMinPointsForCovarianceComputation = 10;
-
-namespace retro_slam {
 
 struct VoxelBlock {
     void emplace_back(const Eigen::Vector3d &point);
@@ -67,19 +63,20 @@ struct VoxelMap {
     }
     bool Empty() const { return map_.empty(); }
 
-    void IntegrateFrame(const Vector3dVector &points, const Eigen::Isometry3d &pose);
-    void AddPoints(const Vector3dVector &points);
+    void IntegrateFrame(const std::vector<Eigen::Vector3d> &points, const Eigen::Isometry3d &pose);
+    void AddPoints(const std::vector<Eigen::Vector3d> &points);
 
-    Vector3dVector Pointcloud() const;
-    Vector3dVector PointsWithinRadiusFromLocation(const Eigen::Vector3d &location,
-                                                  const double radius) const;
-    std::tuple<Vector3dVector, Vector3dVector> PerVoxelMeanAndNormal();
+    std::vector<Eigen::Vector3d> Pointcloud() const;
+    std::vector<Eigen::Vector3d> PointsWithinRadiusFromLocation(const Eigen::Vector3d &location,
+                                                                const double radius) const;
+    std::tuple<std::vector<Eigen::Vector3d>, std::vector<Eigen::Vector3d>> PerVoxelMeanAndNormal()
+        const;
 
-    void SaveAsPLY(const std::string &filename) const;
+    static void SaveAsPLY(const std::string &filename, const std::vector<Eigen::Vector3d> &points);
 
     size_t num_points_ = 0;
     double voxel_size_;
     double map_resolution_sq_;
-    std::unordered_map<Voxel, VoxelBlock, VoxelHash> map_;
+    std::unordered_map<Eigen::Vector3i, VoxelBlock, VoxelHash> map_;
 };
 }  // namespace retro_slam

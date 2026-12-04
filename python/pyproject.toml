@@ -26,6 +26,8 @@ dependencies = [
     "numpy~=2.2",
     "typer>=0.19,<0.28",
     "pyquaternion>=0.9,<0.10",
+    "kiss-icp>=1.3.0",
+    "map_closures>=2.2.0",
     "tqdm~=4.67",
     "pyyaml~=6.0",
     "pydantic>=2",
@@ -35,7 +37,7 @@ dependencies = [
 
 [project.optional-dependencies]
 all = [
-    "rerun-sdk>=0.15.0,<0.16",
+    "rerun-sdk>=0.23",
     "rosbags>=0.10,<0.12",
     "open3d>=0.16",
     "ouster-sdk>=0.15.0",

@@ -26,6 +26,7 @@
 #include "kiss_icp/pipeline/KissICP.hpp"
 #include "map_closures/MapClosures.hpp"
 
+namespace retro_slam {
 struct LoopCloserConfig {
     map_closures::Config detector;
     double fitness_threshold = 0.25;
@@ -51,3 +52,4 @@ struct RetroSlamConfig {
     LocalMapperConfig local_mapper;
     PoseGraphOptimizerConfig pose_graph_optimizer;
 };
+}  // namespace retro_slam

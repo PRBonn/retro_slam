@@ -42,7 +42,7 @@ def sequence_error(gt_poses: np.ndarray, results_poses: np.ndarray) -> Tuple[flo
     ape_metric.process_data((traj_ref, traj_est_aligned))
     ape_rmse = ape_metric.get_statistic(metrics.StatisticsType.rmse)
 
-    deltas = [100, 200, 300, 400, 500, 600, 700, 800]  # Deltas as class attribute
+    deltas = [100, 200, 300, 400, 500, 600, 700, 800]  # meters
     rpe_means = []
 
     for delta in deltas:
@@ -63,5 +63,5 @@ def sequence_error(gt_poses: np.ndarray, results_poses: np.ndarray) -> Tuple[flo
         rpe_means.append(rpe_stats["mean"])
 
     # Calculate overall statistics across all deltas
-    rpe = np.mean(np.array(rpe_means)) if len(rpe_means) > 0 else "-"
+    rpe = np.mean(rpe_means) if rpe_means else float("nan")
     return ape_rmse, rpe

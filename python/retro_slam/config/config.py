@@ -25,12 +25,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 import yaml
-from kiss_icp.config.config import (
-    AdaptiveThresholdConfig,
-    DataConfig,
-    MappingConfig,
-    RegistrationConfig,
-)
+from kiss_icp.config.config import *
 from map_closures.config.config import MapClosuresConfig
 from pydantic import BaseModel
 from pydantic_settings import BaseSettings, SettingsConfigDict

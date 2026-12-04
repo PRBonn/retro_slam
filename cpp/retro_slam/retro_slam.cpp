@@ -40,34 +40,33 @@
 #include "voxel_map.hpp"
 
 namespace {
-std::vector<Eigen::Isometry3d> ComputeLocalmapTrajectory(
-    const std::span<retro_slam::Submap> &submaps) {
+std::vector<Eigen::Vector3d> ComputeLocalmapTrajectory(
+    const std::span<const retro_slam::Submap> &submaps) {
     const size_t num_poses =
-        std::transform_reduce(submaps.begin(), submaps.end(), 0, std::plus<>(),
+        std::transform_reduce(submaps.begin(), submaps.end(), size_t{0}, std::plus<>(),
                               [](const auto &submap) { return submap.traj_.size(); });
-    std::vector<Eigen::Isometry3d> localmap_trajectory;
+    std::vector<Eigen::Vector3d> localmap_trajectory;
     localmap_trajectory.reserve(num_poses);
     for (const auto &submap : submaps) {
         const auto &keypose = submap.keypose_;
         for (const auto &pose : submap.traj_) {
-            localmap_trajectory.emplace_back(keypose * pose);
+            localmap_trajectory.emplace_back(keypose * pose.translation());
         }
     }
     return localmap_trajectory;
 }
 
-inline double ComputeHausdorffDistance(const std::vector<Eigen::Isometry3d> &source_traj,
-                                       const std::vector<Eigen::Isometry3d> &target_traj,
-                                       const double max_distance_threshold) {
+double ComputeHausdorffDistance(const std::vector<Eigen::Vector3d> &source_positions,
+                                const std::vector<Eigen::Vector3d> &target_positions,
+                                const double max_distance_threshold) {
     double max_distance_threshold_sq = max_distance_threshold * max_distance_threshold;
     double max_distance = 0.0;
 
     // Check distance from source to target
-    for (const auto &pose_src : source_traj) {
+    for (const auto &src_position : source_positions) {
         double min_distance = std::numeric_limits<double>::max();
-        for (const auto &pose_tgt : target_traj) {
-            min_distance = std::min(
-                min_distance, (pose_src.translation() - pose_tgt.translation()).squaredNorm());
+        for (const auto &tgt_position : target_positions) {
+            min_distance = std::min(min_distance, (src_position - tgt_position).squaredNorm());
         }
         if (min_distance > max_distance_threshold_sq) {
             return std::numeric_limits<double>::max();
@@ -76,11 +75,10 @@ inline double ComputeHausdorffDistance(const std::vector<Eigen::Isometry3d> &sou
     }
 
     // Check distance from target to source
-    for (const auto &pose_tgt : target_traj) {
+    for (const auto &tgt_position : target_positions) {
         double min_distance = std::numeric_limits<double>::max();
-        for (const auto &pose_src : source_traj) {
-            min_distance = std::min(
-                min_distance, (pose_src.translation() - pose_tgt.translation()).squaredNorm());
+        for (const auto &src_position : source_positions) {
+            min_distance = std::min(min_distance, (src_position - tgt_position).squaredNorm());
         }
         if (min_distance > max_distance_threshold_sq) {
             return std::numeric_limits<double>::max();
@@ -91,12 +89,7 @@ inline double ComputeHausdorffDistance(const std::vector<Eigen::Isometry3d> &sou
 }
 }  // namespace
 
-namespace Eigen {
-using Matrix6d = Eigen::Matrix<double, 6, 6>;
-}  // namespace Eigen
-
 using retro_slam::Submap;
-using Vector3dVector = std::vector<Eigen::Vector3d>;
 
 namespace retro_slam {
 RetroSLAM::RetroSLAM(const RetroSlamConfig &config)
@@ -112,22 +105,22 @@ RetroSLAM::RetroSLAM(const RetroSlamConfig &config)
     optimizer_.FixVariable(0);
 }
 
-void RetroSLAM::ProcessScan(const Vector3dVector &scan_points,
+void RetroSLAM::ProcessScan(const std::vector<Eigen::Vector3d> &scan_points,
                             const std::vector<double> &scan_timestamps) {
-    const auto &[deskewed_frame, _] =
-        odometry_pipeline_.RegisterFrame(scan_points, scan_timestamps);
-    const Eigen::Matrix6d &hessian = odometry_pipeline_.hessian();
+    auto [deskewed_frame, _] = odometry_pipeline_.RegisterFrame(scan_points, scan_timestamps);
+    const Eigen::Matrix<double, 6, 6> &hessian = odometry_pipeline_.hessian();
     const Eigen::Isometry3d scan_to_odom_pose(odometry_pipeline_.pose().matrix());
-    slam_state_.localmap_T_scan = slam_state_.odom_T_localmap.inverse() * scan_to_odom_pose;
-    slam_state_.submap_T_scan = slam_state_.odom_T_submap.inverse() * scan_to_odom_pose;
 
+    slam_state_.localmap_T_scan = slam_state_.odom_T_localmap.inverse() * scan_to_odom_pose;
     local_map_voxel_grid_.IntegrateFrame(deskewed_frame, slam_state_.localmap_T_scan);
+
+    slam_state_.submap_T_scan = slam_state_.odom_T_submap.inverse() * scan_to_odom_pose;
     submap_voxel_grid_.IntegrateFrame(deskewed_frame, slam_state_.submap_T_scan);
 
     local_trajectory_.emplace_back(slam_state_.submap_T_scan);
     hessians_.emplace_back(hessian);
 
-    latest_scan_points_ = deskewed_frame;
+    latest_scan_points_ = std::move(deskewed_frame);
     latest_scan_pose_ = submap_graph_.CurrentKeypose() * slam_state_.submap_T_scan;
 
     const bool split_local_map = slam_state_.localmap_T_scan.translation().norm() >
@@ -147,25 +140,33 @@ void RetroSLAM::ProcessScan(const Vector3dVector &scan_points,
     }
 }
 
+void RetroSLAM::Exit() {
+    if (local_trajectory_.size() > 1) {
+        FinalizeSubmap(local_trajectory_, hessians_, submap_voxel_grid_.Pointcloud());
+        const auto &[pointcloud, voxel_means, voxel_normals] = GenerateLocalMapSplit();
+        ComputeClosures(pointcloud, voxel_means, voxel_normals);
+    }
+}
+
 void RetroSLAM::FinalizeSubmap(const std::vector<Eigen::Isometry3d> &trajectory,
                                const std::vector<Eigen::Matrix<double, 6, 6>> &hessians,
                                const std::vector<Eigen::Vector3d> &pointcloud) {
-    submap_ids_in_local_map_.emplace_back(submap_graph_.current_submap_id_);
+    submap_ids_in_local_map_.emplace_back(submap_graph_.CurrentSubmapId());
     const Eigen::Isometry3d current_keypose = submap_graph_.CurrentKeypose();
-    for (int id = 1; id < static_cast<int>(trajectory.size()); ++id) {
-        const int current_scan_id = submap_graph_.CurrentSubmap().scan_id_ + id;
+    for (size_t id = 1; id < trajectory.size(); ++id) {
+        const int current_scan_id = static_cast<int>(submap_graph_.CurrentSubmap().scan_id_ + id);
         const Eigen::Isometry3d &previous_local_pose = trajectory[id - 1];
         const Eigen::Isometry3d &current_local_pose = trajectory[id];
         optimizer_.AddVariable(current_scan_id, current_keypose * current_local_pose);
         optimizer_.AddFactor(current_scan_id, current_scan_id - 1,
-                             previous_local_pose.inverse() * current_local_pose, hessians[id],
-                             false);
+                             previous_local_pose.inverse() * current_local_pose, hessians[id]);
     }
     submap_graph_.FinalizeSubmap(trajectory, pointcloud);
+    ++graph_version_;
 }
 
 void RetroSLAM::ResetSubmapState() {
-    const Vector3dVector retained_points = submap_voxel_grid_.PointsWithinRadiusFromLocation(
+    const auto retained_points = submap_voxel_grid_.PointsWithinRadiusFromLocation(
         slam_state_.submap_T_scan.translation(), config_.odometry.max_range);
     submap_voxel_grid_.Clear();
     submap_voxel_grid_.IntegrateFrame(retained_points, slam_state_.submap_T_scan.inverse());
@@ -173,90 +174,76 @@ void RetroSLAM::ResetSubmapState() {
     hessians_.erase(hessians_.begin() + 1, hessians_.end());
 }
 
-std::tuple<Vector3dVector, Vector3dVector, Vector3dVector> RetroSLAM::GenerateLocalMapSplit() {
-    Vector3dVector pointcloud = local_map_voxel_grid_.Pointcloud();
+std::tuple<std::vector<Eigen::Vector3d>, std::vector<Eigen::Vector3d>, std::vector<Eigen::Vector3d>>
+RetroSLAM::GenerateLocalMapSplit() {
+    auto pointcloud = local_map_voxel_grid_.Pointcloud();
     auto [voxel_means, voxel_normals] = local_map_voxel_grid_.PerVoxelMeanAndNormal();
     return {std::move(pointcloud), std::move(voxel_means), std::move(voxel_normals)};
 }
 
 void RetroSLAM::ResetLocalMapState() {
-    const Vector3dVector retained_points = local_map_voxel_grid_.PointsWithinRadiusFromLocation(
+    const auto retained_points = local_map_voxel_grid_.PointsWithinRadiusFromLocation(
         slam_state_.localmap_T_scan.translation(), config_.odometry.max_range);
     local_map_voxel_grid_.Clear();
     local_map_voxel_grid_.IntegrateFrame(retained_points, slam_state_.localmap_T_scan.inverse());
 }
 
-bool RetroSLAM::ComputeClosures(const Vector3dVector &query_points,
-                                const Vector3dVector &voxel_means,
-                                const Vector3dVector &voxel_normals) {
+bool RetroSLAM::ComputeClosures(const std::vector<Eigen::Vector3d> &query_points,
+                                const std::vector<Eigen::Vector3d> &voxel_means,
+                                const std::vector<Eigen::Vector3d> &voxel_normals) {
     slam_state_.submaps_per_localmap.emplace_back(submap_ids_in_local_map_);
     submap_ids_in_local_map_.clear();
     const auto loop_closure_result = closer_.Compute(query_points, voxel_means, voxel_normals);
     if (loop_closure_result.success) {
-        return ComputeLoopClosureConstraints(loop_closure_result.ref_id,
-                                             loop_closure_result.query_id,
-                                             loop_closure_result.pose_constraint);
+        const auto src_submaps = LocalMapSubmaps(loop_closure_result.ref_id);
+        const auto tgt_submaps = LocalMapSubmaps(loop_closure_result.query_id);
+
+        const Eigen::Isometry3d rel_pose_constraint = tgt_submaps[0].keypose_ *
+                                                      loop_closure_result.pose_constraint *
+                                                      src_submaps[0].keypose_.inverse();
+        const auto candidates =
+            FindSubmapClosureCandidates(src_submaps, tgt_submaps, rel_pose_constraint);
+
+        const bool closure_inserted = RegisterSubmapClosures(candidates);
+        if (closure_inserted) {
+            OptimizePoseGraph();
+            if (slam_state_.last_closure_query_id != -1) {
+                ComputeGraphTraversalConstraints(loop_closure_result.query_id,
+                                                 loop_closure_result.ref_id);
+            }
+            slam_state_.last_closure_query_id = loop_closure_result.query_id;
+            slam_state_.last_closure_ref_id = loop_closure_result.ref_id;
+        }
+        return closure_inserted;
     }
     return false;
 }
 
-bool RetroSLAM::ComputeLoopClosureConstraints(const int src_localmap_id,
-                                              const int tgt_localmap_id,
-                                              const Eigen::Isometry3d &pose_constraint) {
-    const auto &src_submap_ids = slam_state_.submaps_per_localmap[src_localmap_id];
-    std::span<Submap> src_submaps =
-        std::span{submap_graph_.graph_}.subspan(src_submap_ids[0], src_submap_ids.size());
-
-    const auto &tgt_submap_ids = slam_state_.submaps_per_localmap[tgt_localmap_id];
-    const std::span<Submap> tgt_submaps =
-        std::span{submap_graph_.graph_}.subspan(tgt_submap_ids[0], tgt_submap_ids.size());
-
-    const Eigen::Isometry3d rel_pose_constraint =
-        tgt_submaps[0].keypose_ * pose_constraint * src_submaps[0].keypose_.inverse();
-    const auto candidates =
-        FindSubmapClosureCandidates(src_submaps, tgt_submaps, rel_pose_constraint);
-
-    const bool closure_inserted = RegisterSubmapClosures(candidates);
-
-    if (closure_inserted) {
-        OptimizePoseGraph();
-        if (slam_state_.last_closure_query_id != -1) {
-            ComputeGraphTraversalConstraints(tgt_localmap_id, src_localmap_id);
-        }
-        slam_state_.last_closure_query_id = tgt_localmap_id;
-        slam_state_.last_closure_ref_id = src_localmap_id;
-    }
-    return closure_inserted;
-}
-
 void RetroSLAM::ComputeGraphTraversalConstraints(const int current_localmap_query_id,
                                                  const int current_localmap_ref_id) {
+    const double max_range = config_.odometry.max_range;
+    const double max_keypose_distance_sq = 4.0 * max_range * max_range;
+    const int src_begin = std::min(current_localmap_ref_id, slam_state_.last_closure_ref_id) + 1;
+    const int src_end = std::max(current_localmap_ref_id, slam_state_.last_closure_ref_id);
+    if (src_begin >= src_end) return;
+
     bool closure_inserted = false;
     for (int tgt_localmap_id = slam_state_.last_closure_query_id + 1;
          tgt_localmap_id < current_localmap_query_id; ++tgt_localmap_id) {
-        const auto &tgt_submap_ids = slam_state_.submaps_per_localmap[tgt_localmap_id];
-        const std::span<Submap> tgt_submaps =
-            std::span{submap_graph_.graph_}.subspan(tgt_submap_ids[0], tgt_submap_ids.size());
+        const auto tgt_submaps = LocalMapSubmaps(tgt_localmap_id);
 
         const auto target_localmap_trajectory = ComputeLocalmapTrajectory(tgt_submaps);
-        for (int src_localmap_id =
-                 std::min(current_localmap_ref_id, slam_state_.last_closure_ref_id) + 1;
-             src_localmap_id < std::max(current_localmap_ref_id, slam_state_.last_closure_ref_id);
-             ++src_localmap_id) {
-            const auto &src_submap_ids = slam_state_.submaps_per_localmap[src_localmap_id];
-            const std::span<Submap> src_submaps =
-                std::span{submap_graph_.graph_}.subspan(src_submap_ids[0], src_submap_ids.size());
-
+        for (int src_localmap_id = src_begin; src_localmap_id < src_end; ++src_localmap_id) {
+            const auto src_submaps = LocalMapSubmaps(src_localmap_id);
             if ((tgt_submaps[0].keypose_.translation() - src_submaps[0].keypose_.translation())
-                    .squaredNorm() >
-                (4 * config_.odometry.max_range * config_.odometry.max_range)) {
+                    .squaredNorm() > max_keypose_distance_sq) {
                 continue;
             }
 
             const auto source_localmap_trajectory = ComputeLocalmapTrajectory(src_submaps);
             const double hausdorff_distance = ComputeHausdorffDistance(
-                source_localmap_trajectory, target_localmap_trajectory, config_.odometry.max_range);
-            if (hausdorff_distance <= config_.odometry.max_range) {
+                source_localmap_trajectory, target_localmap_trajectory, max_range);
+            if (hausdorff_distance <= max_range) {
                 const auto candidates = FindSubmapClosureCandidates(src_submaps, tgt_submaps,
                                                                     Eigen::Isometry3d::Identity());
                 closure_inserted = RegisterSubmapClosures(candidates) || closure_inserted;
@@ -267,49 +254,53 @@ void RetroSLAM::ComputeGraphTraversalConstraints(const int current_localmap_quer
 }
 
 std::vector<SubmapClosureCandidate> RetroSLAM::FindSubmapClosureCandidates(
-    const std::span<Submap> &src_submaps,
-    const std::span<Submap> &tgt_submaps,
+    const std::span<const Submap> &src_submaps,
+    const std::span<const Submap> &tgt_submaps,
     const Eigen::Isometry3d &rel_pose_constraint) {
+    auto positions_in = [](const Eigen::Isometry3d &submap_keypose, const Submap &submap) {
+        std::vector<Eigen::Vector3d> positions;
+        positions.reserve(submap.traj_.size());
+        for (const auto &pose : submap.traj_) {
+            positions.emplace_back(submap_keypose * pose.translation());
+        }
+        return positions;
+    };
+
+    std::vector<std::vector<Eigen::Vector3d>> tgt_positions;
+    tgt_positions.reserve(tgt_submaps.size());
+    for (const auto &tgt_submap : tgt_submaps) {
+        tgt_positions.emplace_back(positions_in(tgt_submap.keypose_, tgt_submap));
+    }
+
     std::vector<SubmapClosureCandidate> candidates;
     candidates.reserve(src_submaps.size());
     for (const Submap &src_submap : src_submaps) {
-        double lowest_hausdorff_distance = hausdorff_distance_threshold_;
-        std::optional<int> tgt_idx = std::nullopt;
-        const Eigen::Isometry3d tgt_T_src = rel_pose_constraint * src_submap.keypose_;
-        std::vector<Eigen::Isometry3d> transformed_src_traj;
-        transformed_src_traj.reserve(src_submap.traj_.size());
-        for (const auto &pose : src_submap.traj_) {
-            transformed_src_traj.emplace_back(tgt_T_src * pose);
-        }
+        const auto src_positions =
+            positions_in(rel_pose_constraint * src_submap.keypose_, src_submap);
 
-        for (int idx = 0; idx < static_cast<int>(tgt_submaps.size()); ++idx) {
-            const Submap &tgt_submap = tgt_submaps[idx];
-            const Eigen::Isometry3d tgt_keypose = tgt_submap.keypose_;
-            std::vector<Eigen::Isometry3d> transformed_tgt_traj;
-            transformed_tgt_traj.reserve(tgt_submap.traj_.size());
-            for (const auto &pose : tgt_submap.traj_) {
-                transformed_tgt_traj.emplace_back(tgt_keypose * pose);
-            }
+        double lowest_hausdorff_distance = hausdorff_distance_threshold_;
+        std::optional<size_t> best_tgt_idx = std::nullopt;
+        for (size_t idx = 0; idx < tgt_submaps.size(); ++idx) {
             const double hausdorff_distance = ComputeHausdorffDistance(
-                transformed_src_traj, transformed_tgt_traj, hausdorff_distance_threshold_);
+                src_positions, tgt_positions[idx], hausdorff_distance_threshold_);
             if (hausdorff_distance <= lowest_hausdorff_distance) {
                 lowest_hausdorff_distance = hausdorff_distance;
-                tgt_idx = idx;
+                best_tgt_idx = idx;
             }
         }
-        if (tgt_idx.has_value()) {
-            const Submap &matched_tgt_submap = tgt_submaps[tgt_idx.value()];
+        if (best_tgt_idx) {
+            const Submap &matched = tgt_submaps[*best_tgt_idx];
             const Eigen::Isometry3d initial_guess =
-                matched_tgt_submap.keypose_.inverse() * rel_pose_constraint * src_submap.keypose_;
-            candidates.emplace_back(src_submap.submap_id_, matched_tgt_submap.submap_id_,
-                                    src_submap.scan_id_, matched_tgt_submap.scan_id_,
-                                    initial_guess);
+                matched.keypose_.inverse() * rel_pose_constraint * src_submap.keypose_;
+            candidates.emplace_back(src_submap.submap_id_, matched.submap_id_, src_submap.scan_id_,
+                                    matched.scan_id_, initial_guess);
         }
     }
     return candidates;
 }
 
 bool RetroSLAM::RegisterSubmapClosures(const std::vector<SubmapClosureCandidate> &candidates) {
+    if (candidates.empty()) return false;
     bool closure_inserted = false;
     for (const auto &candidate : candidates) {
         const auto registration_result = submap_graph_.RegisterSubmaps(
@@ -318,8 +309,7 @@ bool RetroSLAM::RegisterSubmapClosures(const std::vector<SubmapClosureCandidate>
             closure_inserted = true;
             loop_closures_.emplace_back(candidate.src_id, candidate.tgt_id);
             optimizer_.AddFactor(candidate.src_scan_id, candidate.tgt_scan_id,
-                                 registration_result.refined_pose, registration_result.hessian,
-                                 false);
+                                 registration_result.refined_pose, registration_result.hessian);
         }
     }
     return closure_inserted;
@@ -328,72 +318,34 @@ bool RetroSLAM::RegisterSubmapClosures(const std::vector<SubmapClosureCandidate>
 void RetroSLAM::OptimizePoseGraph() {
     optimizer_.Optimize();
     const auto &estimates = optimizer_.Estimates();
-
-    for (auto it = submap_graph_.graph_.begin(); it != submap_graph_.graph_.end() - 1; ++it) {
-        Submap &submap = *it;
-        const int submap_scan_id = submap.scan_id_;
-        submap.keypose_ = estimates[submap_scan_id];
-        const Eigen::Isometry3d inv_keypose = submap.keypose_.inverse();
-        for (int i = 0; i < static_cast<int>(submap.traj_.size()); ++i) {
-            submap.traj_[i] = inv_keypose * estimates[submap_scan_id + i];
-        }
-    }
-
-    Submap &current_submap = submap_graph_.CurrentSubmap();
-    current_submap.keypose_ = estimates[current_submap.scan_id_];
+    submap_graph_.UpdateFromPoseGraphEstimates(estimates);
+    ++graph_version_;
 }
 
-void RetroSLAM::Exit() {
-    if (local_trajectory_.size() > 1) {
-        FinalizeSubmap(local_trajectory_, hessians_, submap_voxel_grid_.Pointcloud());
-        const auto &[pointcloud, voxel_means, voxel_normals] = GenerateLocalMapSplit();
-        ComputeClosures(pointcloud, voxel_means, voxel_normals);
+std::vector<Eigen::Isometry3d> RetroSLAM::LocalMapKeyposes() const {
+    const auto submap_keyposes = submap_graph_.Keyposes();
+    std::vector<Eigen::Isometry3d> local_map_keyposes;
+    local_map_keyposes.reserve(slam_state_.submaps_per_localmap.size());
+    for (const auto &submap_ids : slam_state_.submaps_per_localmap) {
+        local_map_keyposes.emplace_back(submap_keyposes[submap_ids[0]]);
     }
-    submap_graph_.EraseCurrentSubmap();
+    return local_map_keyposes;
 }
 
-void RetroSLAM::DumpMetadata(const std::string &results_dir) const {
-    closer_.DumpMetadata(results_dir);
-    optimizer_.WriteGraph(results_dir + "/pose_graph.g2o");
-
+std::vector<Eigen::Vector3d> RetroSLAM::GenerateGlobalMap() const {
     retro_slam::VoxelMap global_map(config_.local_mapper.submap_voxel_size);
     for (const auto &submap : this->Submaps()) {
         if (!submap.pcd_.empty()) {
             global_map.IntegrateFrame(submap.pcd_, submap.keypose_);
         }
     }
-    global_map.SaveAsPLY(results_dir + "/global_map.ply");
+    return global_map.Pointcloud();
+}
 
-    std::ofstream closures_file(results_dir + "/loop_closures.txt");
-    if (!closures_file.is_open()) {
-        throw std::runtime_error("Failed to open file for writing loop closure indices");
-    }
-    for (const auto &closure : this->loop_closures_) {
-        closures_file << closure.ref_scan_id << "," << closure.query_scan_id << "\n";
-    }
-    closures_file.close();
-
-    auto save_poses_kitti_format = [&](const std::string &file_path,
-                                       const std::vector<Eigen::Isometry3d> &poses) {
-        std::ofstream poses_file(file_path);
-        if (!poses_file.is_open()) {
-            throw std::runtime_error("Failed to open file for writing poses in KITTI format");
-        }
-        for (const auto &pose : poses) {
-            const auto translation = pose.translation();
-            const auto rotation = pose.rotation();
-            poses_file << std::fixed << std::setprecision(6) << rotation(0, 0) << " "
-                       << rotation(0, 1) << " " << rotation(0, 2) << " " << translation(0) << " "
-                       << rotation(1, 0) << " " << rotation(1, 1) << " " << rotation(1, 2) << " "
-                       << translation(1) << " " << rotation(2, 0) << " " << rotation(2, 1) << " "
-                       << rotation(2, 2) << " " << translation(2) << "\n";
-        }
-        poses_file.close();
-    };
-
-    save_poses_kitti_format(results_dir + "/poses_kitti.txt", this->Poses());
-    save_poses_kitti_format(results_dir + "/submap_keyposes_kitti.txt", this->SubmapKeyposes());
-    save_poses_kitti_format(results_dir + "/local_map_keyposes_kitti.txt",
-                            this->LocalMapKeyposes());
+void RetroSLAM::DumpMetadata(const std::string &results_dir) const {
+    closer_.DumpMetadata(results_dir);
+    optimizer_.WriteGraph(results_dir + "/pose_graph.g2o");
+    const auto global_map_points = GenerateGlobalMap();
+    VoxelMap::SaveAsPLY(results_dir + "/global_map.ply", global_map_points);
 }
 }  // namespace retro_slam

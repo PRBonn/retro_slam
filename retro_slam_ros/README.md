@@ -19,16 +19,9 @@ ros2 launch retro_slam_ros slam.launch.py pointcloud_topic:=<topic_name> rviz:=<
 ros2 launch retro_slam_ros slam_rosbag.launch.py pointcloud_topic:=<topic_name> rviz:=<True/False> bag_file:=<path_to_rosbag>
 ```
 
-### Dump the current state of global map to disk along with other metadata
-
-This will dump the current state of the global map and optimized poses to the disk in a folder `retro_slam_results/<system_timestamp>`
-```
-ros2 service call /save_global_map example_interfaces/srv/Trigger \{\}
-```
-
 ### Exit the mapping node graciously and save global map and metadata to disk
 
-This will create the final local map and query for loop closures, optimize the pose graph if any loop closures are found, and then dump the global map and optimized poses to the disk in a folder `retro_slam_results/<system_timestamp>`
+This will create the final local map and query for loop closures, optimize the pose graph if any loop closures are found, and then dump the global map and optimized poses to the disk in a folder `<results_dir>/<system_timestamp>`
 ```
 ros2 service call /clean_exit_slam example_interfaces/srv/Trigger \{\}
 ```

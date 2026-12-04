@@ -38,11 +38,11 @@ def guess_dataloader(data: Path, default_dataloader: str):
     if data.is_file():
         if data.name == "metadata.yaml":
             return "rosbag", data.parent  # database is in directory, not in .yml
-        if data.name.split(".")[-1] in "bag":
+        if data.suffix == ".bag":
             return "rosbag", data
-        if data.name.split(".")[-1] == "pcap":
+        if data.suffix == ".pcap":
             return "ouster", data
-        if data.name.split(".")[-1] == "mcap":
+        if data.suffix == ".mcap":
             return "mcap", data
     elif data.is_dir():
         if (data / "metadata.yaml").exists():
@@ -109,7 +109,7 @@ def retro_slam(
         False,
         "--visualize",
         "-v",
-        help="[Optional] Visualize Ground Truth Loop Closures in the data sequence",
+        help="[Optional] Visualize the SLAM state live with rerun",
         rich_help_panel="Additional Options",
     ),
     sequence: Optional[str] = typer.Option(

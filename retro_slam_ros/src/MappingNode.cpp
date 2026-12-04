@@ -24,8 +24,13 @@
 #include <Eigen/Core>
 #include <chrono>
 #include <cmath>
+#include <ctime>
 #include <filesystem>
+#include <fstream>
+#include <iomanip>
 #include <mutex>
+#include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -36,6 +41,8 @@
 #include "utils.hpp"
 
 // ROS 2 headers
+#include <rclcpp/version.h>
+
 #include <example_interfaces/srv/trigger.hpp>
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <message_filters/subscriber.hpp>
@@ -47,7 +54,6 @@
 #include <std_msgs/msg/header.hpp>
 #include <tf2_eigen/tf2_eigen.hpp>
 
-using Vector3dVector = std::vector<Eigen::Vector3d>;
 using pointcloud_utils::default_schema_xyz;
 using pointcloud_utils::ros_pointcloud2_to_vector_of_eigen;
 using pointcloud_utils::vector_of_eigen_to_ros_pointcloud2;
@@ -74,7 +80,7 @@ void save_poses_kitti_format(const std::filesystem::path &file_path,
 }
 
 void save_loop_closure_indices(const std::filesystem::path &file_path,
-                               const std::vector<retro_slam::Closures> &loop_closures) {
+                               const std::vector<retro_slam::LoopClosure> &loop_closures) {
     std::ofstream file(file_path);
     if (!file.is_open()) {
         throw std::runtime_error("Failed to open file for writing loop closure indices");
@@ -109,10 +115,11 @@ MappingNode::MappingNode(const rclcpp::NodeOptions &options)
     const auto time = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
     std::tm tm = *std::localtime(&time);
     std::ostringstream oss;
-    oss << std::put_time(&tm, "retro_slam_results/%Y-%m-%d_%H-%M-%S");
-    output_dir_ = oss.str();
+    oss << std::put_time(&tm, "%Y-%m-%d_%H-%M-%S");
+    const std::filesystem::path results_root = slam_config_.out_dir;
+    output_dir_ = results_root / oss.str();
     std::filesystem::create_directories(output_dir_);
-    const std::filesystem::path symlink_path = "retro_slam_results/latest";
+    const std::filesystem::path symlink_path = results_root / "latest";
     if (std::filesystem::is_symlink(std::filesystem::symlink_status(symlink_path))) {
         std::filesystem::remove(symlink_path);
     }
@@ -121,8 +128,19 @@ MappingNode::MappingNode(const rclcpp::NodeOptions &options)
     RCLCPP_INFO(get_logger(), "Retro-SLAM ROS 2 local mapper node initialized");
 }
 
+MappingNode::~MappingNode() {
+    {
+        std::lock_guard<std::mutex> lock(local_map_queue_mutex_);
+        stop_requested_ = true;
+    }
+    local_map_cv_.notify_all();
+    if (slam_thread_.joinable()) {
+        slam_thread_.join();
+    }
+}
+
 void MappingNode::LoadConfig() {
-    LocalMapperConfig local_mapper_config;
+    retro_slam::LocalMapperConfig local_mapper_config;
     local_mapper_config.submap_voxel_size = declare_parameter<double>(
         "local_mapper.submap_voxel_size", local_mapper_config.submap_voxel_size);
     local_mapper_config.submap_splitting_distance = declare_parameter<double>(
@@ -133,14 +151,14 @@ void MappingNode::LoadConfig() {
         declare_parameter<double>("local_mapper.localmap_splitting_distance",
                                   local_mapper_config.localmap_splitting_distance);
 
-    LoopCloserConfig loop_closer_config;
+    retro_slam::LoopCloserConfig loop_closer_config;
     loop_closer_config.detector = map_closures::Config();
     loop_closer_config.inliers_threshold = declare_parameter<int>(
         "loop_closer.inliers_threshold", loop_closer_config.inliers_threshold);
     loop_closer_config.fitness_threshold = declare_parameter<double>(
         "loop_closer.fitness_threshold", loop_closer_config.fitness_threshold);
 
-    PoseGraphOptimizerConfig pgo_config;
+    retro_slam::PoseGraphOptimizerConfig pgo_config;
     pgo_config.max_iterations =
         declare_parameter<int>("pose_graph_optimizer.max_iterations", pgo_config.max_iterations);
     pgo_config.verbose =
@@ -160,6 +178,7 @@ void MappingNode::LoadConfig() {
     slam_config_.loop_closer = loop_closer_config;
     slam_config_.pose_graph_optimizer = pgo_config;
     slam_config_.odometry = kiss_icp_config;
+    slam_config_.out_dir = declare_parameter<std::string>("out_dir", slam_config_.out_dir);
 }
 
 void MappingNode::InitializeVoxelMaps() {
@@ -173,14 +192,20 @@ void MappingNode::InitializeVoxelMaps() {
 
 void MappingNode::InitializeSubscribers() {
     rclcpp::SubscriptionOptions options;
-    options.callback_group = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+    scan_callback_group_ = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+    options.callback_group = scan_callback_group_;
+
+    const rclcpp::QoS sensor_qos = rclcpp::SensorDataQoS().keep_last(20);
+#if RCLCPP_VERSION_MAJOR >= 29
+    const rclcpp::QoS &subscriber_qos = sensor_qos;
+#else  // Humble, Jazzy
+    const rmw_qos_profile_t subscriber_qos = sensor_qos.get_rmw_qos_profile();
+#endif
     deskewed_frame_subscriber_ =
         std::make_shared<message_filters::Subscriber<sensor_msgs::msg::PointCloud2>>(
-            this, "deskewed_frame", rclcpp::SensorDataQoS().keep_last(20).get_rmw_qos_profile(),
-            options);
+            this, "deskewed_frame", subscriber_qos, options);
     odometry_subscriber_ = std::make_shared<message_filters::Subscriber<nav_msgs::msg::Odometry>>(
-        this, "lidar_odometry", rclcpp::SensorDataQoS().keep_last(20).get_rmw_qos_profile(),
-        options);
+        this, "lidar_odometry", subscriber_qos, options);
 
     synchronized_odometry_subscriber_ =
         std::make_shared<message_filters::Synchronizer<NodeSyncPolicy>>(
@@ -190,8 +215,11 @@ void MappingNode::InitializeSubscribers() {
 }
 
 void MappingNode::InitializePublishers() {
+    map_publisher_callback_group_ =
+        create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
     global_map_publish_timer_ = create_wall_timer(
-        std::chrono::seconds(5), std::bind(&MappingNode::TruncatedGlobalMapPublisher, this));
+        std::chrono::seconds(5), std::bind(&MappingNode::TruncatedGlobalMapPublisher, this),
+        map_publisher_callback_group_);
     global_map_publisher_ = create_publisher<sensor_msgs::msg::PointCloud2>(
         "global_map", rclcpp::QoS(1).reliable().transient_local());
 
@@ -201,14 +229,16 @@ void MappingNode::InitializePublishers() {
 }
 
 void MappingNode::InitializeServices() {
-    const auto service_callback_group =
-        create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
-    global_map_saver_service_ = create_service<example_interfaces::srv::Trigger>(
-        "save_global_map", std::bind(&MappingNode::GlobalMapServiceServer, this,
-                                     std::placeholders::_1, std::placeholders::_2));
+#if RCLCPP_VERSION_MAJOR >= 21  // Iron and newer take rclcpp::QoS
+    const auto service_qos = rclcpp::ServicesQoS();
+#else  // Humble
+    const auto service_qos = rmw_qos_profile_services_default;
+#endif
     exit_service_ = create_service<example_interfaces::srv::Trigger>(
-        "clean_exit_slam", std::bind(&MappingNode::ExitServiceServer, this, std::placeholders::_1,
-                                     std::placeholders::_2));
+        "clean_exit_slam",
+        std::bind(&MappingNode::ExitServiceServer, this, std::placeholders::_1,
+                  std::placeholders::_2),
+        service_qos, scan_callback_group_);
 }
 
 void MappingNode::ResetSubmapState() {
@@ -303,7 +333,11 @@ void MappingNode::SLAMWorkerThread() {
         LocalMapData local_map_data;
         {
             std::unique_lock<std::mutex> lock(local_map_queue_mutex_);
-            local_map_cv_.wait(lock, [&] { return !local_map_data_queue_.empty(); });
+            local_map_cv_.wait(lock,
+                               [&] { return stop_requested_ || !local_map_data_queue_.empty(); });
+            if (stop_requested_) {
+                break;
+            }
             local_map_data = std::move(local_map_data_queue_.front());
             local_map_data_queue_.pop_front();
             processing_local_map_ = true;
@@ -350,48 +384,32 @@ void MappingNode::OdomToMapTF2Publisher() {
 }
 
 void MappingNode::TruncatedGlobalMapPublisher() {
-    std::unique_lock<std::mutex> slam_lock(slam_core_access_mutex_);
-    if (global_map_needs_update_) {
-        global_map_voxel_grid_->Clear();
-        const auto &submaps = slam_pipeline_->Submaps();
-        const auto &current_keypose = slam_pipeline_->CurrentKeypose();
-        for (auto it = submaps.cbegin(); it != submaps.cend() - 1; ++it) {
-            const auto &submap = *it;
-            const Eigen::Vector3d delta =
-                submap.keypose_.translation() - current_keypose.translation();
-            if (delta.squaredNorm() < global_map_publisher_radius_threshold_sq_) {
-                global_map_voxel_grid_->IntegrateFrame(submap.pcd_, submap.keypose_);
+    std::vector<std::pair<Eigen::Isometry3d, std::vector<Eigen::Vector3d>>> nearby_submaps;
+    {
+        std::lock_guard<std::mutex> slam_lock(slam_core_access_mutex_);
+        if (!global_map_needs_update_) return;
+        global_map_needs_update_ = false;
+
+        const auto submaps = slam_pipeline_->Submaps();
+        const Eigen::Vector3d current_position = slam_pipeline_->CurrentKeypose().translation();
+        for (const auto &submap : submaps) {
+            if ((submap.keypose_.translation() - current_position).squaredNorm() <
+                global_map_publisher_radius_threshold_sq_) {
+                nearby_submaps.emplace_back(submap.keypose_, submap.pcd_);  // copy, not voxelize
             }
         }
-        const auto pointcloud = global_map_voxel_grid_->Pointcloud();
-        global_map_needs_update_ = false;
-        slam_lock.unlock();
-
-        std_msgs::msg::Header header;
-        header.stamp = get_clock()->now();
-        header.frame_id = map_frame_;
-        const sensor_msgs::msg::PointCloud2 global_map_msg =
-            vector_of_eigen_to_ros_pointcloud2(header, pointcloud);
-        global_map_publisher_->publish(global_map_msg);
     }
-}
 
-void MappingNode::GlobalMapServiceServer(
-    const std::shared_ptr<example_interfaces::srv::Trigger::Request> request,
-    std::shared_ptr<example_interfaces::srv::Trigger::Response> response) {
-    RCLCPP_INFO(get_logger(), "Global map saver service called.");
-    (void)request;
-    DumpMetadata();
-    response->success = true;
-    response->message = "Generating global map and saving metadata to disk.";
-}
+    global_map_voxel_grid_->Clear();
+    for (const auto &[keypose, points] : nearby_submaps) {
+        global_map_voxel_grid_->IntegrateFrame(points, keypose);
+    }
 
-void MappingNode::DumpMetadata() {
-    std::unique_lock<std::mutex> slam_lock(slam_core_access_mutex_);
-    slam_pipeline_->DumpMetadata(output_dir_);
-    slam_lock.unlock();
-
-    RCLCPP_INFO(get_logger(), "Metadata saved to disk at %s", output_dir_.c_str());
+    std_msgs::msg::Header header;
+    header.stamp = get_clock()->now();
+    header.frame_id = map_frame_;
+    global_map_publisher_->publish(
+        vector_of_eigen_to_ros_pointcloud2(header, global_map_voxel_grid_->Pointcloud()));
 }
 
 void MappingNode::ExitServiceServer(
@@ -406,7 +424,15 @@ void MappingNode::ExitServiceServer(
         local_map_cv_.wait(
             lock, [this] { return local_map_data_queue_.empty() && !processing_local_map_; });
     }
-    DumpMetadata();
+    std::unique_lock<std::mutex> slam_lock(slam_core_access_mutex_);
+    slam_pipeline_->DumpMetadata(output_dir_);
+    save_poses_kitti_format(output_dir_ / "poses_kitti.txt", slam_pipeline_->Poses());
+    save_poses_kitti_format(output_dir_ / "submap_keyposes_kitti.txt",
+                            slam_pipeline_->SubmapKeyposes());
+    save_poses_kitti_format(output_dir_ / "localmap_keyposes_kitti.txt",
+                            slam_pipeline_->LocalMapKeyposes());
+    save_loop_closure_indices(output_dir_ / "loop_closures.txt", slam_pipeline_->LoopClosures());
+    slam_lock.unlock();
     response->success = true;
     response->message = "Generating global map and saving metadata to disk.";
 }
@@ -415,7 +441,7 @@ void MappingNode::ExitServiceServer(
 int main(int argc, char **argv) {
     rclcpp::init(argc, argv);
     auto node = std::make_shared<retro_slam_ros::MappingNode>(rclcpp::NodeOptions());
-    rclcpp::executors::MultiThreadedExecutor executor(rclcpp::ExecutorOptions(), 2);
+    rclcpp::executors::MultiThreadedExecutor executor(rclcpp::ExecutorOptions(), 4);
     executor.add_node(node);
     executor.spin();
     rclcpp::shutdown();
