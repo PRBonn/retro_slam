@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "retro-slam"
-version = "0.0.1"
+version = "0.0.2"
 description = "Improving Map Consistency in Graph-Based LiDAR SLAM Through Information-Aware Odometry and Retroactive Loop Closure"
 authors = [{ name = "Saurabh Gupta", email = "saurabh.gupta1002@gmail.com" }]
 readme = "README.md"
