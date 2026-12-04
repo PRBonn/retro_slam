@@ -7,7 +7,7 @@
     <br />
     <br />
 
-[![C++ API](https://github.com/PRBonn/retro_slam/actions/workflows/cpp.yml/badge.svg)](https://github.com/PRBonn/retro_slam/actions/workflows/cpp.yml) [![ROS nodes](https://github.com/PRBonn/retro_slam/actions/workflows/ros.yml/badge.svg)](https://github.com/PRBonn/retro_slam/actions/workflows/ros.yml) [![Python API](https://github.com/PRBonn/retro_slam/actions/workflows/python.yml/badge.svg)](https://github.com/PRBonn/retro_slam/actions/workflows/python.yml) 
+[![C++ API](https://github.com/PRBonn/retro_slam/actions/workflows/cpp.yml/badge.svg)](https://github.com/PRBonn/retro_slam/actions/workflows/cpp.yml) [![ROS nodes](https://github.com/PRBonn/retro_slam/actions/workflows/ros.yml/badge.svg)](https://github.com/PRBonn/retro_slam/actions/workflows/ros.yml) [![Python API](https://github.com/PRBonn/retro_slam/actions/workflows/python.yml/badge.svg)](https://github.com/PRBonn/retro_slam/actions/workflows/python.yml)
   <br />
   <br />
     <a href="https://github.com/PRBonn/retro_slam/blob/main/README.md#Install">Install</a>
